@@ -1,11 +1,78 @@
 # Plan: OPNsense CARP high availability (pve + pvemini)
 
-**Status (checked 2026-11-21):** in progress. The pvemini `nic1` → Nokia
-cable is in, and step 1 is done: router B has new MACs (`BC:24:11:10:C4:DE`
-WAN, `BC:24:11:BA:AB:86` LAN), both links are down, and it's tagged
-`carp-backup`. The VM is stopped. Steps 2–6 are not done: `.252`/`.253` don't
-answer, there's no CARP traffic on the LAN, and router A still holds
-`192.168.0.1` directly. Written 2026-11-16.
+**Status (checked 2026-12-02):** working. **Steps 1–5 are done except the items
+under "Open after step 5"; step 6 (tidy up) is not done.**
+
+Step 5 (done 2026-12-02): shut down VM 105 on `pve` from the Proxmox UI while
+pinging. Gateway and internet were unreachable for **about 2 s** (20:34:03 →
+20:34:05), then B was MASTER on both addresses. Through B: web, DNS via
+Pi-hole, and DNS over TLS all worked, so the Nokia follows `192.168.1.2` to B.
+Starting VM 105 again: A came back at 20:37:07 and took MASTER back with **no
+lost pings**; B returned to BACKUP.
+
+DNS (2026-12-02, replaces decision 4): DHCP now hands out `192.168.0.1` as the
+DNS server, and Unbound on both routers does the blocking (lists synced from A,
+daily update cron at 04:17). The sync services are now Aliases, Cron, Dnsmasq,
+Firewall Rules, NAT, Unbound DNS, Virtual IPs. Both routers were tested directly:
+same blocking, local names and DNS over TLS. Pi-hole (.50) still runs as a
+fallback and still serves devices with a static DNS setting, such as `pve`.
+
+Open after step 5:
+- ✅ Outbound NAT (fixed 2026-12-02, after the test): Firewall → NAT → Source
+  NAT was still in "Automatic" mode, which ignores (and hides) manual rules, so
+  during the failover test A sent from `192.168.1.3` and B from `192.168.1.4`.
+  Now **Hybrid** on A, applied and synced; new connections on A leave from
+  `192.168.1.2`. B shows Hybrid too, but B's NAT hasn't been observed while
+  MASTER since the fix.
+- **DHCP from B is untested for a new device.** With authoritative off, B
+  ignored a *renewal* of a lease A had issued (the client just keeps its lease).
+  A fresh DISCOVER should be answered after the 10 s delay; not tried.
+- Not done from the plan's list: rebooting `pve` itself, and a phone lease
+  renewal while B is MASTER.
+
+Step 4 (done 2026-12-02): both routers are on **26.7.10p1** (the HA status page
+refuses to vouch for a sync across versions, so A was updated too; its reboot
+cost about 25 s of internet). On A, System → High Availability → Settings:
+sync to `192.168.0.253`, user `root`, services Aliases, Dnsmasq, Firewall
+Rules, NAT, Virtual IPs; no pfsync. After "Synchronize and reconfigure all"
+(click the small icon next to the label), B has both CARP addresses with skew
+100 and reports **BACKUP**; A stays **MASTER**. B also received the pass-CARP
+rules and the Source NAT rule, and kept its own Dnsmasq range (`.200–.249`),
+reply delay 10 and authoritative off. VM 105 on pvemini now has `onboot` 1.
+Rollback point before A's update: vzdump `vzdump-qemu-105-2026_12_02-20_27_42`.
+
+Step 3 (done 2026-12-02, no console needed, ~1 s blip): router A is
+`OPNsense-a`, LAN `192.168.0.252`, WAN `192.168.1.3`, with CARP `192.168.0.1`
+(VHID 1) and `192.168.1.2` (VHID 2), both MASTER, base 1 / skew 0, random
+passwords (never displayed; step 4's sync copies them to B). `192.168.0.1` now
+answers on the CARP MAC `00:00:5e:00:01:01`. Dnsmasq on A: range `.100–.199`,
+option 3 = `192.168.0.1`, "Disable HA sync" on. Pass-CARP rules on LAN and WAN
+(Firewall → Rules [new]). Outbound NAT: a Source NAT rule (LAN net →
+`192.168.1.2`) was added, but the mode was left on Automatic, so the rule had
+no effect until the mode was set to Hybrid (see "Open after step 5"). Rollback point: vzdump
+`vzdump-qemu-105-2026_12_02-20_13_57` on `pve-backup`.
+How it was done without the console: on Interfaces → [LAN], *Save* the new
+address (don't apply), add the CARP address through
+`/api/interfaces/vip_settings/add_item`, then press *Apply changes*. The apply
+brings the interface and its CARP address up together, so the web session on
+`192.168.0.1` survives. Same for WAN.
+
+Still to do: new encrypted config backups for
+both routers (the one in `secrets/` predates CARP). Leases A gave out in `.200–.249` before the pool shrank (Ring cameras, a phone,
+ES208GP, ES210X-M2) move into `.100–.199` at their next renewal.
+
+Steps 1 and 2: Router B
+(VM 105 on pvemini, MACs `BC:24:11:10:C4:DE` WAN, `BC:24:11:BA:AB:86` LAN) is
+running with both NICs connected: LAN `192.168.0.253`, WAN `192.168.1.4`
+(gateway `.254`, pings the Nokia), hostname `OPNsense-b`. Its Dnsmasq has range
+`.200–.249`, reply delay 10, option 3 = `192.168.0.1`, "Disable HA sync" on
+(General and range), and **DHCP authoritative off** (so B never NAKs leases
+from A's pool; not in the original plan). Written 2026-11-16.
+
+Gotchas from step 2: the console needs a root login; Dnsmasq restarts by itself
+when the LAN link comes up, so stop it (`configctl dnsmasq stop`) *after*
+connecting net1 and fix the range before starting it again; the noVNC console
+drops Shift when typed by automation (`|`, `$`, `?` come out wrong).
 
 > While this is half-done, the cold standby in
 > [OPNSENSE-STANDBY.md](OPNSENSE-STANDBY.md) doesn't work as written. See its note.
