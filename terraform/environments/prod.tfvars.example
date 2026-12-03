@@ -13,15 +13,12 @@ datastore    = "local-lvm"
 pve_api_token_id = "terraform@pve!iac"
 # pve_api_token_secret -> export TF_VAR_pve_api_token_secret='...'
 
-create_test_vm = false # prod builds the real ubuntu VM 100 (not the test VM 900)
-
-# Static guest addressing — matches live prod (LXC 101=pihole/.50, 102=mqtt/.49).
-pihole_ip   = "192.168.0.50/24"
+# Static guest addressing — matches live prod (LXC 102=mqtt/.49).
 mqtt_ip     = "192.168.0.49/24"
 ubuntu_ip   = "192.168.0.183/24"
 omada_ip    = "192.168.0.4/24" # LXC 106, Omada controller
-lan_gateway = "192.168.0.1"
-dns_servers = ["192.168.0.1"]
+lan_gateway = "192.168.0.1"   # OPNsense CARP address (routers A + B)
+dns_servers = ["192.168.0.1"] # Unbound on the routers
 
 # NVIDIA RTX 5050 passthrough for Frigate. Before a FRESH apply, create a
 # Datacenter > Resource Mappings (PCI) entry named "frigate-gpu" covering

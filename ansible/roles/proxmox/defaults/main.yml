@@ -2,7 +2,7 @@
 # Backup SSD (see tasks/backup.yml). The disk is found by its filesystem label,
 # so it works on any box where the drive was formatted with
 # `mkfs.ext4 -L pve-backup` (REBUILD-PROD.md). Hosts without such a disk
-# (e.g. the test box) skip these tasks.
+# (e.g. pvemini) skip these tasks.
 pve_backup_label: pve-backup
 pve_backup_mountpoint: /mnt/pve-backup
 pve_backup_storage_id: pve-backup
@@ -15,7 +15,9 @@ pve_wan_nic: enp131s0
 
 # DNS for the Proxmox host itself (/etc/resolv.conf). 192.168.0.1 is the
 # OPNsense CARP address: Unbound with blocklists and DNS over TLS, on whichever
-# router is MASTER. Until 2026-12-02 pve pointed at Pi-hole (192.168.0.50).
+# router is MASTER. (Pi-hole at 192.168.0.50 is retired.) LXCs with no DNS
+# setting of their own (mqtt) copy this file when they start, so restart them
+# after it changes.
 pve_dns_servers:
   - 192.168.0.1
 pve_dns_search: lan

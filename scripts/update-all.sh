@@ -18,10 +18,9 @@ set -uo pipefail   # NOT -e: one bad host must not abort the whole run
 # --- host order: infra first, live-workload boxes last -----------------------
 HOSTS=(
   mqtt
-  pihole
   ubuntu
   pve
-  pve.test
+  pvemini      # runs router B; rebooting it is safe while router A is MASTER
   # --- live workloads below; Ctrl-C above this line to stop before them ---
   pi5          # experimentation box
   zero         # video -> mediamtx

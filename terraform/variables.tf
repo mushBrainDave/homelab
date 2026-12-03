@@ -6,7 +6,7 @@ variable "pve_endpoint" {
 
 variable "pve_node" {
   type        = string
-  description = "Proxmox node name = the host's short hostname. PROD is 'mushbrain'; the test box is 'pvetest' (set via test.tfvars)."
+  description = "Proxmox node name = the host's short hostname. Prod is 'mushbrain'."
   default     = "mushbrain"
 }
 
@@ -29,67 +29,24 @@ variable "datastore" {
 variable "lxc_template" {
   type        = string
   description = <<-EOT
-    LXC template volid for the mqtt/pihole containers. PROD adopts these
-    containers import-only, so the template is never validated there and the
-    version-less default is fine. TEST creates them fresh, so it must override
-    this with the EXACT downloaded name (see `pveam list local`), e.g.
+    LXC template volid for the mqtt container. Adopted (imported) prod never
+    validates it, so the version-less default is fine there. A FRESH build
+    must override this with the EXACT downloaded name (see `pveam list local`), e.g.
     local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst
   EOT
   default     = "local:vztmpl/debian-12-standard_amd64.tar.zst"
 }
 
-# ── Test environment toggles ────────────────────────────────────────────────
-# On the spare test Proxmox host these create a fresh, bootable Ubuntu VM so
-# Ansible has a Terraform-provisioned target. Off by default so prod apply
-# never touches them.
-variable "create_test_vm" {
-  type        = bool
-  description = "Create the cloud-init Ubuntu test VM (test env only)"
-  default     = false
-}
-
-variable "test_vm_id" {
-  type    = number
-  default = 900
-}
-
-variable "test_vm_cores" {
-  type    = number
-  default = 2
-}
-
-variable "test_vm_memory" {
-  type    = number
-  default = 4096
-}
-
-variable "test_vm_disk_size" {
-  type        = number
-  description = "GB"
-  default     = 20
-}
-
-variable "test_vm_ip" {
-  type        = string
-  description = "Test VM address as CIDR (e.g. 192.168.0.90/24) for a static IP, or \"dhcp\". Static avoids DHCP-lease collisions."
-  default     = "dhcp"
-}
-
-variable "test_vm_gateway" {
-  type        = string
-  description = "Default gateway for the test VM when test_vm_ip is a static CIDR; ignored when dhcp."
-  default     = "192.168.0.1"
-}
-
+# ── Guest login (cloud-init) ────────────────────────────────────────────────
 variable "ci_user" {
   type        = string
-  description = "cloud-init username for the test VM"
+  description = "cloud-init username for the ubuntu VM"
   default     = "mushbrain"
 }
 
 variable "ci_ssh_public_key" {
   type        = string
-  description = "SSH public key injected into the test VM"
+  description = "SSH public key injected into freshly built guests"
   default     = ""
 }
 
@@ -101,25 +58,19 @@ variable "ubuntu_cloud_image_url" {
 # ── Prod / shared guest addressing & passthrough ────────────────────────────
 variable "lan_gateway" {
   type        = string
-  description = "Default gateway for static guest IPs."
+  description = "Default gateway for static guest IPs (the OPNsense CARP address, shared by routers A and B)."
   default     = "192.168.0.1"
 }
 
 variable "dns_servers" {
   type        = list(string)
-  description = "DNS servers for statically-addressed guests (router by default; add pihole once it exists)."
+  description = "DNS servers for statically-addressed guests. 192.168.0.1 is the OPNsense CARP address: Unbound on whichever router is MASTER."
   default     = ["192.168.0.1"]
 }
 
 variable "mqtt_ip" {
   type        = string
   description = "Static CIDR for the mqtt container (e.g. 192.168.0.49/24) or \"dhcp\"."
-  default     = "dhcp"
-}
-
-variable "pihole_ip" {
-  type        = string
-  description = "Static CIDR for the pihole container (e.g. 192.168.0.50/24) or \"dhcp\"."
   default     = "dhcp"
 }
 
@@ -131,7 +82,7 @@ variable "ubuntu_ip" {
 
 variable "gpu_mapping" {
   type        = string
-  description = "Proxmox Datacenter PCI resource-mapping name for GPU passthrough on the prod ubuntu VM (create it under Datacenter > Resource Mappings). Empty = no passthrough (e.g. test)."
+  description = "Proxmox Datacenter PCI resource-mapping name for GPU passthrough on the prod ubuntu VM (create it under Datacenter > Resource Mappings). Empty = no passthrough."
   default     = ""
 }
 

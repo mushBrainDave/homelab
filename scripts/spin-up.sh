@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# Orchestrate a full environment bring-up from WSL, in order:
+# Orchestrate a full prod bring-up from WSL, in order:
 #   1. resolve the Proxmox API token (SOPS, else env var)
 #   2. Terraform: select workspace, init, apply  (guests: LXCs + ubuntu VM)
 #   3. HAOS: run scripts/haos-vm-create.sh on the node over SSH
 #   4. Ansible: converge site.yml
 #
 # Usage:
-#   scripts/spin-up.sh <test|prod> [--plan-only] [--skip-haos] [--skip-ansible] [--yes]
+#   scripts/spin-up.sh prod [--plan-only] [--skip-haos] [--skip-ansible] [--yes]
 #
 # Token resolution (in order):
 #   • $TF_VAR_pve_api_token_secret if already exported
@@ -17,9 +17,8 @@
 #
 # Notes / current limitations:
 #   • Re-runnable: Terraform + Ansible are idempotent; safe to run again.
-#   • test container IPs are DHCP and not in inventory_test.yml — fill them (or
-#     switch them to static) if you want the mqtt/pihole test hosts converged.
-#   • prod uses *.lan names (pihole DNS). On a bare rebuild converge `dns` first.
+#   • prod uses *.lan names (Unbound host overrides on the OPNsense routers).
+#     On a bare rebuild they don't resolve until a router is up: use IPs until then.
 #   • prod HAOS + node commands need sudo on the node (interactive password).
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
@@ -30,9 +29,9 @@ cd "$REPO_ROOT"
 ENV="${1:-}"
 [ $# -ge 1 ] && shift || true
 case "$ENV" in
-  test | prod) ;;
+  prod) ;;
   *)
-    echo "Usage: $0 <test|prod> [--plan-only] [--skip-haos] [--skip-ansible] [--yes]" >&2
+    echo "Usage: $0 prod [--plan-only] [--skip-haos] [--skip-ansible] [--yes]" >&2
     exit 1
     ;;
 esac
@@ -51,24 +50,14 @@ for arg in "$@"; do
   esac
 done
 
-# ── per-environment configuration ───────────────────────────────────────────
-if [ "$ENV" = "test" ]; then
-  WORKSPACE="default"
-  TFVARS="environments/test.local.tfvars"
-  INVENTORY="inventory_test.yml"
-  NODE_SSH="root@pve.test" # root, no sudo needed
-  NODE_SUDO=""
-  HAOS_VMID=104
-  HAOS_MAC="" # auto MAC on the test box (avoids colliding with prod HAOS)
-else
-  WORKSPACE="prod"
-  TFVARS="environments/prod.tfvars"
-  INVENTORY="inventory.yml"
-  NODE_SSH="pve"      # ~/.ssh/config alias -> mushbrainssh@pve.lan
-  NODE_SUDO="sudo"    # prod node cmds need root
-  HAOS_VMID=103
-  HAOS_MAC="BC:24:11:CF:95:10" # fixed MAC pins prod's .133 lease
-fi
+# ── configuration ───────────────────────────────────────────────────────────
+WORKSPACE="prod"
+TFVARS="environments/prod.tfvars"
+INVENTORY="inventory.yml"
+NODE_SSH="pve"      # ~/.ssh/config alias -> mushbrainssh@pve.lan
+NODE_SUDO="sudo"    # prod node cmds need root
+HAOS_VMID=103
+HAOS_MAC="BC:24:11:CF:95:10" # fixed MAC pins prod's .133 lease
 HAOS_VER="15.2"
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }

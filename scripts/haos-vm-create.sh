@@ -4,8 +4,7 @@
 # build rather than Terraform. Idempotency is minimal — intended for rebuilds.
 #
 # Usage: ./haos-vm-create.sh [VMID] [VERSION] [MAC]
-#   prod:  ./haos-vm-create.sh 103 15.2 BC:24:11:CF:95:10   # fixed MAC keeps .133 lease
-#   test:  ./haos-vm-create.sh 104 15.2                     # no MAC = auto (avoids LAN collision)
+#   ./haos-vm-create.sh 103 15.2 BC:24:11:CF:95:10   # fixed MAC keeps .133 lease
 set -euo pipefail
 
 VMID="${1:-103}"

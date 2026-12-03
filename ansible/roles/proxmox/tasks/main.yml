@@ -67,7 +67,7 @@
 # The host's own resolver. Proxmox keeps this as a plain /etc/resolv.conf (the
 # GUI's System → DNS page edits the same file). It points at the routers'
 # shared CARP address, which answers from whichever OPNsense is MASTER, so the
-# host keeps resolving when the other Proxmox box (or Pi-hole) is down.
+# host keeps resolving when the other Proxmox box is down.
 - name: Point the host resolver at the router
   ansible.builtin.copy:
     dest: /etc/resolv.conf

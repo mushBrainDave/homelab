@@ -80,7 +80,7 @@ resource "proxmox_virtual_environment_container" "omada" {
     type             = "debian"
   }
 
-  # After OPNsense (1) and Pi-hole (2).
+  # After OPNsense (1). Order 2 was Pi-hole, now retired.
   startup {
     order = 3
   }

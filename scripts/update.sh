@@ -5,10 +5,10 @@
 # `apt upgrade`. The password is read with `read -s` (never echoed, never
 # stored on disk) and fed to `sudo -S` over ssh stdin.
 #
-# Usage: ./update.sh [host]   (defaults to pve.test)
+# Usage: ./update.sh <host>
 set -euo pipefail
 
-HOST="${1:-pve.test}"
+HOST="${1:?usage: $0 <host>}"
 
 echo ">> $HOST: running apt update ..."
 # `sudo apt update` is the one passwordless command; refresh the index, then

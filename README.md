@@ -23,9 +23,16 @@ Proxmox host  pve.lan  (Core Ultra 5 225 · 10c · 30 GiB · NVMe 815 GB thin po
 │     ├─ nginx      (systemd) :80     reverse proxy (/pb /forms /cla /cod /mqtt)
 │     └─ actions-runner        —      self-hosted GitHub CI (builds forms)
 │
-├─ LXC 101  mqtt     192.168.0.49    Mosquitto (1883 + ws 9001, anonymous)
-├─ LXC 102  pihole   192.168.0.50    Pi-hole v6 DNS
-└─ VM  103  haos     192.168.0.133   Home Assistant OS (appliance, e1000 NIC)
+├─ LXC 102  mqtt     192.168.0.49    Mosquitto (1883 + ws 9001, anonymous)
+├─ VM  103  haos     192.168.0.133   Home Assistant OS (appliance, e1000 NIC)
+├─ VM  105  opnsense 192.168.0.252   Router A (CARP master), see CARP-PLAN.md
+└─ LXC 106  omada    192.168.0.4     Omada controller
+
+Mini PC  pvemini.lan (192.168.0.3)
+└─ VM  105  opnsense 192.168.0.253   Router B (CARP backup, not in Terraform)
+
+Gateway + DNS for the LAN: 192.168.0.1, the routers' shared CARP address
+(Unbound with blocklists). Pi-hole (was LXC 101, .50) is retired.
 
 Cameras: Raspberry Pis (zero, pi5, …) publish RTSP → mediamtx → Frigate.
 ```
@@ -36,7 +43,7 @@ Cameras: Raspberry Pis (zero, pi5, …) publish RTSP → mediamtx → Frigate.
 |------|------|------|
 | `terraform/` | Proxmox guests (LXCs, ubuntu VM) | OpenTofu / Terraform + `bpg/proxmox` |
 | `scripts/haos-vm-create.sh` | HAOS VM (image-based, not TF) | bash on pve |
-| `ansible/` | OS + native services (mosquitto, mediamtx, nginx, pocketbase, pihole, host tweaks) | Ansible |
+| `ansible/` | OS + native services (mosquitto, mediamtx, nginx, pocketbase, omada, host tweaks) | Ansible |
 | `docker/` | Container stacks (frigate, forms) | Docker Compose |
 | `homeassistant/` | HA config + rebuild notes | (appliance) |
 | `esphome/` | ESPHome device configs (garage door: DIY ratgdo, Security+ 2.0) | ESPHome |
@@ -78,17 +85,9 @@ Consumers:
    `docker compose up -d` in each `stacks/*` dir (Ansible syncs them there).
 5. **Home Assistant** — restore latest HA Backup, or follow `homeassistant/README.md`.
 
-## Testing
-
-Validate changes on a throwaway Proxmox box before touching prod — see
-[TESTING.md](TESTING.md). The `test` Terraform profile
-(`terraform/environments/test.tfvars.example`) provisions fresh guests + a GPU-less
-Frigate (`docker/frigate/*.test.yml`, OpenVINO CPU) so the whole pipeline can be
-exercised end-to-end and torn down with `tofu destroy`.
-
 ## What is NOT in git (restore from backups)
 
-- Frigate recordings + `frigate.db`, HA recorder DB, Pi-hole query DB, PocketBase `pb_data/`.
+- Frigate recordings + `frigate.db`, HA recorder DB, PocketBase `pb_data/`.
 - The `forms` **image** (built from a separate app repo by the Actions runner).
 - HA `.storage/` (tokens, UI state).
 

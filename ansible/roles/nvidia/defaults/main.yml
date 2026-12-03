@@ -2,7 +2,7 @@
 # Whether this host has an NVIDIA GPU passed through and should run the in-guest
 # NVIDIA stack. Off by default; set true on the GPU host in the inventory (prod
 # ubuntu VM). The role is ALSO gated on this var in site.yml, so it is a no-op
-# on GPU-less boxes (e.g. the test env).
+# on GPU-less boxes.
 nvidia_gpu: false
 
 # Driver package from the official CUDA apt repo. `cuda-drivers` is a

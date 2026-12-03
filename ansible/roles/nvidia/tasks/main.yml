@@ -8,7 +8,7 @@
 #
 # Requires Docker to be installed first (docker_host role runs before this one).
 # Gated in site.yml on `nvidia_gpu`, so it only runs on the GPU host and is a
-# no-op on GPU-less boxes like the test env.
+# no-op on GPU-less boxes.
 
 - name: Assert an x86_64 host
   ansible.builtin.assert:

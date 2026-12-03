@@ -55,7 +55,7 @@ resource "proxmox_virtual_environment_vm" "opnsense" {
   scsi_hardware = "virtio-scsi-single"
 
   # Router comes up first: it is the gateway and, since 2026-12-02, the DNS
-  # server (Unbound). Pi-hole (LXC 101, order 2) is only a fallback now.
+  # server (Unbound) for the whole LAN. Pi-hole is retired.
   on_boot = true
   startup {
     order    = 1

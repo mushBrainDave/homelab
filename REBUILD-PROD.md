@@ -2,19 +2,18 @@
 
 The prod Terraform is now **create-capable and idempotent**: one definition either
 **adopts** the live guests (via `import`) or **builds** them from scratch on new hardware.
-Scope is **infrastructure + software config** — application **data** (pihole config,
+Scope is **infrastructure + software config** — application **data** (OPNsense config,
 pocketbase `pb_data`, HAOS config, Frigate recordings) is restored separately from your backups.
 
-Guest map (live prod): **LXC 101 = pihole (.50)**, **LXC 102 = mqtt (.49)**, **VM 100 = ubuntu**
-(Docker/Frigate), **VM 103 = HAOS (.133)**.
+Guest map (live prod): **LXC 102 = mqtt (.49)**, **VM 100 = ubuntu**
+(Docker/Frigate), **VM 103 = HAOS (.133)**, **VM 105 = OPNsense router A**, **LXC 106 = omada (.4)**.
+Pi-hole (LXC 101, .50) is retired: DNS is Unbound on the routers at `192.168.0.1` ([CARP-PLAN.md](CARP-PLAN.md)).
 
 ## One-command bring-up (orchestrator)
 
-[scripts/spin-up.sh](scripts/spin-up.sh) runs the whole sequence — Terraform → HAOS → Ansible —
-for either environment:
+[scripts/spin-up.sh](scripts/spin-up.sh) runs the whole sequence — Terraform → HAOS → Ansible:
 
 ```bash
-scripts/spin-up.sh test              # build/converge the test box
 scripts/spin-up.sh prod --plan-only  # dry-run prod (safe: plan only, no apply)
 scripts/spin-up.sh prod              # full prod build (new hardware)
 ```
@@ -23,16 +22,13 @@ Flags: `--plan-only` (stop after `tofu plan`), `--skip-haos`, `--skip-ansible`, 
 `$TF_VAR_pve_api_token_secret`. The manual steps below are what the script automates — use them
 when you want to run a phase by hand or debug.
 
-## State separation (do this first)
-Test and prod share this code but MUST NOT share state — the resource addresses (`.pihole`,
-`.mqtt`, `.ubuntu`) are the same, so one state can't hold both. Use Terraform **workspaces**:
+## Workspace
+Prod state lives in the Terraform **workspace** `prod` (a leftover from when a test box shared
+this code). `scripts/tofu-prod.sh` and `scripts/spin-up.sh` select it for you; by hand:
 ```bash
 cd terraform
-tofu workspace list                 # test work lives in "default"
-tofu workspace new prod             # isolated state for prod (once); later: tofu workspace select prod
+tofu workspace select prod          # first time on a new checkout: tofu workspace new prod
 ```
-Run every prod command below **in the `prod` workspace**; switch back with
-`tofu workspace select default` for test.
 
 ## A. Adopt the current prod box into state (idempotency check)
 
@@ -42,9 +38,8 @@ Run from WSL. Set the API token secret first (`export TF_VAR_pve_api_token_secre
 cd terraform
 cp environments/prod.tfvars.example environments/prod.tfvars   # local working copy
 tofu init
-tofu import -var-file=environments/prod.tfvars proxmox_virtual_environment_container.pihole mushbrain/101
 tofu import -var-file=environments/prod.tfvars proxmox_virtual_environment_container.mqtt   mushbrain/102
-tofu import -var-file=environments/prod.tfvars 'proxmox_virtual_environment_vm.ubuntu[0]'   mushbrain/100
+tofu import -var-file=environments/prod.tfvars proxmox_virtual_environment_vm.ubuntu        mushbrain/100
 tofu plan  -var-file=environments/prod.tfvars
 ```
 
@@ -86,9 +81,9 @@ line) are fine to apply.
    ```bash
    cd ../ansible && ansible-playbook -i inventory.yml site.yml -K
    ```
-   DNS bootstrap note: pihole is itself a managed guest, so on a bare rebuild the `*.lan` names
-   won't resolve until pihole is up. Converge `dns` first (or temporarily use IPs in the
-   inventory), then the rest.
+   DNS bootstrap note: the `*.lan` names are Unbound host overrides on the OPNsense routers, so
+   on a bare rebuild they won't resolve until a router is up with its config restored. Until
+   then, temporarily use IPs in the inventory.
    NVIDIA note: the `nvidia` role (runs on the ubuntu host because `nvidia_gpu: true` in the
    inventory) installs the in-guest driver + `nvidia-container-toolkit` + Docker `nvidia` runtime
    that Frigate's tensorrt/CUDA path needs — GPU passthrough alone does not. A **reboot** of the
@@ -97,7 +92,7 @@ line) are fine to apply.
    recommended branch — best for a brand-new card); pin a branch via `nvidia_driver_package` if
    needed.
 8. **HAOS:** `./scripts/haos-vm-create.sh 103 15.2 BC:24:11:CF:95:10` (run on the node).
-9. **Restore data** from backups (pihole config, pocketbase `pb_data`, HAOS, Frigate media).
+9. **Restore data** from backups (OPNsense config, pocketbase `pb_data`, HAOS, Frigate media).
 
 ## Known non-reproducible-by-Terraform bits (by design)
 - **Physical disk passthrough** (ubuntu `scsi1`) — hardware-specific `/dev/disk/by-id`; step B6.
@@ -106,6 +101,6 @@ line) are fine to apply.
 - **GPU passthrough** — the *mapping* is per-box (the `frigate-gpu` resource mapping, step B4);
   the *in-guest* NVIDIA driver + container toolkit is now automated by the `nvidia` Ansible role
   (step B7), so this is no longer a manual step beyond the mapping + a post-install reboot.
-- **Container TUN device** (`/dev/net/tun`) on pihole/mqtt — a raw LXC option bpg doesn't model;
+- **Container TUN device** (`/dev/net/tun`) on mqtt — a raw LXC option bpg doesn't model;
   add manually if a container needs it (`pct set <id> -mp...`/`lxc.mount.entry`).
 - **HAOS** — scripted (`.qcow2.xz`), not declarative.

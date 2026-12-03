@@ -1,82 +1,36 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# One declarative definition serves BOTH environments:
-#   • Fresh build (new hardware / test): `tofu apply` CREATES these guests.
+# One declarative definition serves both uses:
+#   • Fresh build (new hardware): `tofu apply` CREATES these guests.
 #   • Existing prod: `tofu import` adopts the live guests; `ignore_changes`
 #     absorbs the hand-built bits (disks, cloud-init, GPU) so plan shows no
 #     destructive diffs. Declared cpu/memory/bios/etc. are matched to live.
 #
-# Adopt existing PROD (node `mushbrain`, PVE 9). NOTE the VMIDs — live prod has
-# pihole on 101 and mqtt on 102 (the opposite of the earlier code):
-#   tofu import -var-file=environments/prod.tfvars proxmox_virtual_environment_container.pihole mushbrain/101
+# Adopt existing PROD (node `mushbrain`, PVE 9). mqtt is VMID 102 on live prod
+# (101 was Pi-hole, now retired):
 #   tofu import -var-file=environments/prod.tfvars proxmox_virtual_environment_container.mqtt   mushbrain/102
-#   tofu import -var-file=environments/prod.tfvars 'proxmox_virtual_environment_vm.ubuntu[0]'   mushbrain/100
+#   tofu import -var-file=environments/prod.tfvars proxmox_virtual_environment_vm.ubuntu        mushbrain/100
 # Then: tofu plan -var-file=environments/prod.tfvars  → MUST show no destructive changes.
 #
 # HAOS (VM 103) ships as a .qcow2.xz Terraform can't decompress — it stays in
 # scripts/haos-vm-create.sh:
-#   prod:  ./scripts/haos-vm-create.sh 103 15.2 BC:24:11:CF:95:10
-#   test:  ./scripts/haos-vm-create.sh 104 15.2
+#   ./scripts/haos-vm-create.sh 103 15.2 BC:24:11:CF:95:10
 #
 # Hardware-specific bits NOT reproduced by Terraform on new hardware (attach
 # manually post-apply): the ubuntu VM's passed-through physical 4TB disk
 # (scsi1 /dev/disk/by-id/...) and the GPU (create the resource mapping first).
 # ─────────────────────────────────────────────────────────────────────────────
 
-# pihole — LXC 101 on live prod (192.168.0.50).
-resource "proxmox_virtual_environment_container" "pihole" {
-  node_name = var.pve_node
-  vm_id     = 101
-  tags      = ["iac", "pihole"]
+# Pi-hole (LXC 101, 192.168.0.50) was retired 2026-12: DNS and ad blocking moved
+# to Unbound on the two OPNsense routers (CARP address 192.168.0.1, opnsense.tf).
+# This block makes tofu forget the container WITHOUT destroying it, so an apply
+# is safe while it still runs as a fallback. Once nothing uses .50 any more,
+# delete it by hand (`pct stop 101 && pct destroy 101` on pve), then delete
+# this block once prod has been applied.
+removed {
+  from = proxmox_virtual_environment_container.pihole
 
-  features {
-    nesting = true
-  }
-
-  network_interface {
-    name   = "eth0"
-    bridge = "vmbr0"
-  }
-
-  initialization {
-    hostname = "pihole"
-    ip_config {
-      ipv4 {
-        address = var.pihole_ip
-        gateway = var.pihole_ip == "dhcp" ? null : var.lan_gateway
-      }
-    }
-    dns {
-      servers = var.dns_servers
-    }
-  }
-
-  cpu { cores = 1 }
-  memory {
-    dedicated = 512
-    swap      = 512
-  }
-
-  disk {
-    datastore_id = var.datastore
-    size         = 8
-  }
-
-  operating_system {
-    template_file_id = var.lxc_template
-    type             = "debian"
-  }
-
-  # Boot after OPNsense (VM 105, order 1) so DNS comes up once the router is up.
-  startup {
-    order = 2
-  }
-
-  unprivileged = true
-
-  # Absorb the hand-built live container on import (MAC, exact IP, TUN device
-  # passthrough, template) while still creating a fresh one from the vars above.
   lifecycle {
-    ignore_changes = [initialization, network_interface, operating_system, console]
+    destroy = false
   }
 }
 
@@ -133,10 +87,31 @@ resource "proxmox_virtual_environment_container" "mqtt" {
 
 # The ubuntu application host (VM 100). Prod: 9 vCPU, 12 GB RAM (no balloon),
 # OVMF/q35, NVIDIA GPU passthrough for Frigate, boot disk + 32 GB data disk +
-# (manually attached) physical media disk. PROD-only — the test env builds the
-# fresh ubuntu-test VM 900 instead, so this is count-gated off there.
+# (manually attached) physical media disk.
+resource "proxmox_virtual_environment_download_file" "ubuntu_cloud_img" {
+  # Boot-disk source for the ubuntu VM on a fresh build.
+  # Must be "import" (not "iso") so it can be used as a VM disk import source on
+  # PVE 8.2+/9. Requires the `import` content type enabled on the datastore
+  # (local already has it). content iso -> disk import is rejected as wrong type.
+  content_type = "import"
+  datastore_id = "local"
+  node_name    = var.pve_node
+  url          = var.ubuntu_cloud_image_url
+  # Ubuntu's cloud ".img" is actually QCOW2. The `import` content type rejects a
+  # `.img` extension ("invalid filename or wrong extension"), so store it as
+  # `.qcow2` — matching its real format — to pass Proxmox's extension check.
+  file_name = "noble-server-cloudimg-amd64.qcow2"
+  overwrite = false
+}
+
+# The VM was count-gated while a test environment existed (removed 2026-12).
+# This keeps the existing state entry; delete it once prod has been applied.
+moved {
+  from = proxmox_virtual_environment_vm.ubuntu[0]
+  to   = proxmox_virtual_environment_vm.ubuntu
+}
+
 resource "proxmox_virtual_environment_vm" "ubuntu" {
-  count     = var.create_test_vm ? 0 : 1
   node_name = var.pve_node
   vm_id     = 100
   name      = "ubuntu"
@@ -178,7 +153,7 @@ resource "proxmox_virtual_environment_vm" "ubuntu" {
     pre_enrolled_keys = true
   }
 
-  # Boot disk from the shared cloud image (used on CREATE; ignored on import).
+  # Boot disk from the cloud image (used on CREATE; ignored on import).
   disk {
     datastore_id = var.datastore
     import_from  = proxmox_virtual_environment_download_file.ubuntu_cloud_img.id

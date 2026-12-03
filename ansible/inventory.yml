@@ -2,6 +2,8 @@
 # Fleet inventory. Hostnames resolve via the LAN (*.lan) — matches ~/.ssh/config.
 # The *.lan names are Unbound host overrides on the OPNsense routers
 # (Services → Unbound DNS → Overrides on router A; they sync to router B).
+# DNS itself is the routers' CARP address 192.168.0.1. Pi-hole is retired and
+# no longer managed here. The routers are appliances: not managed by Ansible.
 all:
   vars:
     ansible_user: mushbrain          # pve overrides below (mushbrainssh)
@@ -14,6 +16,7 @@ all:
           ansible_host: pve.lan
           ansible_user: mushbrainssh
           pve_wan_nic: enp131s0        # Intel I226-V -> Nokia
+          ansible_ssh_private_key_file: ~/.ssh/pve_ed25519  # only key authorized for mushbrainssh
         pvemini:
           ansible_host: pvemini.lan    # mini PC, 192.168.0.3, runs router B (CARP backup)
           ansible_user: mushbrainssh
@@ -31,14 +34,6 @@ all:
       hosts:
         mqtt:
           ansible_host: mqtt.lan       # LXC 102 / 192.168.0.49
-
-    dns:
-      hosts:
-        pihole:
-          # LXC 101 / 192.168.0.50. Since 2026-12-02 DHCP hands out the routers
-          # (192.168.0.1) for DNS; Pi-hole stays up as a fallback until every
-          # statically configured device has moved, then this group goes away.
-          ansible_host: pihole.lan
 
     controllers:
       hosts:

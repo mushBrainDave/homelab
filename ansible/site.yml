@@ -22,12 +22,6 @@
     - common
     - mosquitto
 
-- name: DNS (Pi-hole)
-  hosts: dns
-  roles:
-    - common
-    - pihole
-
 - name: Omada controller
   hosts: controllers
   # The Debian LXC template ships without sudo (common's sudoers drop-in
@@ -53,7 +47,7 @@
     - docker_host
     # In-guest NVIDIA driver + container-toolkit + Docker runtime, needed for
     # Frigate's tensorrt/CUDA path. Runs only where nvidia_gpu is true (prod
-    # ubuntu host); a no-op on GPU-less boxes like the test env.
+    # ubuntu host); a no-op on GPU-less boxes.
     - role: nvidia
       when: nvidia_gpu | default(false)
     - mediamtx
