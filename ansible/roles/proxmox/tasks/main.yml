@@ -21,7 +21,8 @@
   changed_when: false
 
 # WAN bridge for the OPNsense VM on the port named by pve_wan_nic
-# (pve: Intel I226-V enp131s0; pvemini: nic1, used only during failover).
+# (pve: Intel I226-V enp131s0 → Nokia port 4; pvemini: nic1 → Nokia port 1).
+# Both are live: each host runs one of the two CARP routers (CARP-PLAN.md).
 # No host IP: the host must not be reachable from the Nokia side.
 # Lives in /etc/network/interfaces (not interfaces.d) so the Proxmox GUI lists it.
 # The GUI rewrites this file and may drop the block markers, so only add the
@@ -62,6 +63,24 @@
     cmd: /usr/sbin/ifreload -a
   become: true
   when: vmbr1_block is changed
+
+# The host's own resolver. Proxmox keeps this as a plain /etc/resolv.conf (the
+# GUI's System → DNS page edits the same file). It points at the routers'
+# shared CARP address, which answers from whichever OPNsense is MASTER, so the
+# host keeps resolving when the other Proxmox box (or Pi-hole) is down.
+- name: Point the host resolver at the router
+  ansible.builtin.copy:
+    dest: /etc/resolv.conf
+    content: |
+      search {{ pve_dns_search }}
+      {% for server in pve_dns_servers %}
+      nameserver {{ server }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  become: true
 
 - name: Backup SSD (vzdump target)
   ansible.builtin.import_tasks: backup.yml

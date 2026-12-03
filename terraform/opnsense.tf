@@ -1,9 +1,18 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# OPNsense router — VM 105. See CLAUDE.md "Current project" for the full plan.
+# OPNsense router A — VM 105 on pve. See CARP-PLAN.md for how the pair is set up.
 #
 # Terraform builds the empty VM and attaches the installer ISO. Installing
 # OPNsense and configuring it is done by hand in the Proxmox console and the
 # web UI. Its config lives in OPNsense's config.xml (back it up with SOPS).
+#
+# Since 2026-12-02 this is the MASTER of a CARP pair. Addresses are set inside
+# OPNsense, not here:
+#   router A (this VM)          LAN 192.168.0.252   WAN 192.168.1.3
+#   router B (VM 105, pvemini)  LAN 192.168.0.253   WAN 192.168.1.4
+#   shared (CARP)               LAN 192.168.0.1     WAN 192.168.1.2
+# Router B is NOT in Terraform: pvemini has no provider or API token here. It
+# was restored from a vzdump of this VM and gets its settings by config sync
+# from router A. The routers also serve DNS (Unbound with blocklists).
 #
 # NICs (order matters: net0 = vtnet0, net1 = vtnet1 inside OPNsense):
 #   net0 → vmbr1  WAN  (Intel I226-V, Nokia side)
@@ -13,8 +22,9 @@
 # a DHCP server on whichever port it calls LAN. On vmbr0 that would hand out
 # wrong addresses to the whole house while the TP-Link is still the router. So
 # the LAN NIC starts unplugged (opnsense_lan_connected = false). Plug it in only
-# after OPNsense is installed and, in the console, LAN has a temporary IP
-# (e.g. 192.168.0.253) and its DHCP server is OFF.
+# after OPNsense is installed and, in the console, LAN has a free temporary IP
+# and its DHCP server is OFF. (That is history for prod: it only matters when
+# rebuilding. Don't reuse .252/.253, which the two routers now hold.)
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Only needed to install OPNsense. Prod sets opnsense_installer = false: the ISO
@@ -44,7 +54,8 @@ resource "proxmox_virtual_environment_vm" "opnsense" {
   machine       = "q35"
   scsi_hardware = "virtio-scsi-single"
 
-  # Router comes up first; Pi-hole (LXC 101) should follow it (order 2).
+  # Router comes up first: it is the gateway and, since 2026-12-02, the DNS
+  # server (Unbound). Pi-hole (LXC 101, order 2) is only a fallback now.
   on_boot = true
   startup {
     order    = 1

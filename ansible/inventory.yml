@@ -1,5 +1,7 @@
 ---
 # Fleet inventory. Hostnames resolve via the LAN (*.lan) — matches ~/.ssh/config.
+# The *.lan names are Unbound host overrides on the OPNsense routers
+# (Services → Unbound DNS → Overrides on router A; they sync to router B).
 all:
   vars:
     ansible_user: mushbrain          # pve overrides below (mushbrainssh)
@@ -13,9 +15,9 @@ all:
           ansible_user: mushbrainssh
           pve_wan_nic: enp131s0        # Intel I226-V -> Nokia
         pvemini:
-          ansible_host: pvemini.lan    # mini PC, 192.168.0.3, always-on standby node
+          ansible_host: pvemini.lan    # mini PC, 192.168.0.3, runs router B (CARP backup)
           ansible_user: mushbrainssh
-          pve_wan_nic: nic1            # WAN cable moved here by hand on failover
+          pve_wan_nic: nic1            # own cable to Nokia port 1 (since 2026-11-21)
           pve_nic0_offload_fix: false
           ansible_ssh_private_key_file: ~/.ssh/pve_ed25519  # only key authorized on pvemini
 
@@ -33,12 +35,15 @@ all:
     dns:
       hosts:
         pihole:
-          ansible_host: pihole.lan     # LXC 101 / 192.168.0.50
+          # LXC 101 / 192.168.0.50. Since 2026-12-02 DHCP hands out the routers
+          # (192.168.0.1) for DNS; Pi-hole stays up as a fallback until every
+          # statically configured device has moved, then this group goes away.
+          ansible_host: pihole.lan
 
     controllers:
       hosts:
         omada:
-          ansible_host: 192.168.0.4    # LXC 106 / omada.lan (add the Pi-hole record)
+          ansible_host: 192.168.0.4    # LXC 106 / omada.lan (Unbound host override)
           ansible_user: root           # fresh LXC: only root, with the desktop key from Terraform
 
     # Home Assistant OS (VM 103 / 192.168.0.133) is an appliance — not managed

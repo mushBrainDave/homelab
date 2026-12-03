@@ -35,7 +35,8 @@ token from SOPS and selects the `prod` workspace; it also downloads the Debian
 wsl -e bash /mnt/c/Users/mushbrain/source/repos/homelab/scripts/tofu-prod.sh apply
 ```
 
-Add the Pi-hole local DNS record `omada.lan → 192.168.0.4`.
+`omada.lan → 192.168.0.4` is an Unbound host override on the routers (added
+2026-12-02 on router A; it syncs to router B).
 
 Then configure it. It connects as root, so `-K` can just take an empty
 password (or set `ANSIBLE_BECOME_ASK_PASS=False`):

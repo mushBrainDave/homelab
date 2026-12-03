@@ -13,6 +13,13 @@ pve_backup_keep_last: 8
 # bridged to it. Set per host in inventory.yml (pve: enp131s0, pvemini: nic1).
 pve_wan_nic: enp131s0
 
+# DNS for the Proxmox host itself (/etc/resolv.conf). 192.168.0.1 is the
+# OPNsense CARP address: Unbound with blocklists and DNS over TLS, on whichever
+# router is MASTER. Until 2026-12-02 pve pointed at Pi-hole (192.168.0.50).
+pve_dns_servers:
+  - 192.168.0.1
+pve_dns_search: lan
+
 # Turn off NIC hardware offloads on nic0. This works around the Core Ultra
 # onboard NIC corrupting SSH traffic on pve; other boxes don't need it.
 pve_nic0_offload_fix: true
