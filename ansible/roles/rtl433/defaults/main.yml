@@ -1,0 +1,11 @@
+---
+# Ecowitt / Fine Offset WH51 soil moisture sensor, id 0fffbf (US 915 MHz).
+# Protocol numbers move between rtl_433 releases: 142 is Fineoffset-WH51 in
+# 25.02 (Debian 13). Check `rtl_433 -R help` after a major upgrade.
+rtl433_frequency: "915M"
+rtl433_gain: "49.6"
+rtl433_protocols: [142]
+rtl433_topic_base: "rtl_433/wh51"
+
+# Local time in the "time" field, as zeroDesktop sent it (the LXC template is UTC).
+rtl433_timezone: "America/Chicago"

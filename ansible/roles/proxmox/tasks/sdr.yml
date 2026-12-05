@@ -1,0 +1,95 @@
+---
+# Host side of the RTL-SDR passthrough to the sdr LXC (terraform/sdr.tf).
+# Run via the "SDR receiver" plays in site.yml: ansible-playbook site.yml -K --tags sdr
+#
+# The dongle (0bda:2838, RTL2832U + R820T) is a repurposed DVB-T TV stick, so
+# the kernel's TV driver grabs it on plug-in. Blacklist it so the device stays
+# free for rtl_433, and make the USB node world-writable so the unprivileged
+# container (whose root is an unmapped uid on the host) can open it.
+
+- name: Blacklist the DVB-T TV driver for RTL-SDR dongles
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/blacklist-rtl-sdr.conf
+    mode: "0644"
+    content: |
+      # RTL2832U dongle on pve is used as an SDR by the sdr LXC (rtl_433),
+      # not as a TV tuner. Managed by Ansible (proxmox/tasks/sdr.yml).
+      blacklist dvb_usb_rtl28xxu
+      blacklist rtl2832_sdr
+      blacklist rtl2832
+  become: true
+
+- name: udev rule making the RTL-SDR dongle usable from the unprivileged LXC
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/60-rtl-sdr-lxc.rules
+    mode: "0644"
+    content: |
+      # RTL2832U SDR dongle -> sdr LXC. Managed by Ansible (proxmox/tasks/sdr.yml).
+      SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", MODE="0666"
+  become: true
+  register: sdr_udev_rule
+
+- name: Apply the udev rule to the plugged-in dongle
+  ansible.builtin.shell: |
+    udevadm control --reload
+    udevadm trigger --subsystem-match=usb --attr-match=idVendor=0bda --attr-match=idProduct=2838
+  become: true
+  when: sdr_udev_rule.changed
+
+# Blacklisting only stops future loads. If the TV driver already has the
+# dongle (it does until a reboot), unbind it and unload the modules now.
+# The module can't be removed while it's bound: that's the "in use" error.
+- name: Release the dongle from the TV driver if it holds it
+  ansible.builtin.shell: |
+    set -e
+    changed=no
+    d=/sys/bus/usb/drivers/dvb_usb_rtl28xxu
+    if [ -d "$d" ]; then
+      for intf in "$d"/*:*; do
+        [ -e "$intf" ] || continue
+        basename "$intf" > "$d/unbind"
+        changed=yes
+      done
+    fi
+    for m in rtl2832_sdr dvb_usb_rtl28xxu rtl2832; do
+      if grep -q "^$m " /proc/modules; then
+        modprobe -r "$m"
+        changed=yes
+      fi
+    done
+    echo "changed=$changed"
+  become: true
+  register: sdr_release
+  changed_when: "'changed=yes' in sdr_release.stdout"
+
+# Raw lxc.* keys can't be set through the API (or pct set), so append them to
+# the container config. /etc/pve is pmxcfs, so append in place rather than
+# letting lineinfile write a temp file and rename it.
+# The cgroup line lets the container use USB devices (char major 189); the
+# mount puts the whole /dev/bus/usb tree inside, so the dongle is still found
+# after a replug or reboot gives it a new device number.
+- name: Pass /dev/bus/usb through to the sdr LXC
+  ansible.builtin.shell: |
+    set -e
+    conf=/etc/pve/lxc/{{ pve_sdr_vmid }}.conf
+    test -f "$conf"
+    changed=no
+    for line in \
+      'lxc.cgroup2.devices.allow: c 189:* rwm' \
+      'lxc.mount.entry: /dev/bus/usb dev/bus/usb none bind,optional,create=dir'
+    do
+      if ! grep -qxF "$line" "$conf"; then
+        echo "$line" >> "$conf"
+        changed=yes
+      fi
+    done
+    echo "changed=$changed"
+  become: true
+  register: sdr_lxc_conf
+  changed_when: "'changed=yes' in sdr_lxc_conf.stdout"
+
+- name: Restart the sdr LXC to pick up the passthrough
+  ansible.builtin.command:
+    cmd: pct reboot {{ pve_sdr_vmid }}
+  become: true
+  when: sdr_lxc_conf.changed

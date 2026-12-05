@@ -17,6 +17,7 @@ pve_api_token_id = "terraform@pve!iac"
 mqtt_ip     = "192.168.0.49/24"
 ubuntu_ip   = "192.168.0.183/24"
 omada_ip    = "192.168.0.4/24" # LXC 106, Omada controller
+sdr_ip      = "192.168.0.5/24" # LXC 107, rtl_433 SDR receiver
 lan_gateway = "192.168.0.1"   # OPNsense CARP address (routers A + B)
 dns_servers = ["192.168.0.1"] # Unbound on the routers
 

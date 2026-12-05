@@ -2,7 +2,7 @@
 #
 # Pull every box to the latest: apt update + full-upgrade + autoremove on each
 # host in turn. Infra boxes run first; the live-workload boxes (pi5 experiments,
-# zero video->mediamtx, zeroDesktop SDR) run LAST so you can Ctrl-C after the
+# zero video->mediamtx, zeroDesktop) run LAST so you can Ctrl-C after the
 # infra hosts finish and handle the live ones by hand if you want.
 #
 # The sudo password is prompted once (read -s, never stored) and reused for
@@ -24,7 +24,7 @@ HOSTS=(
   # --- live workloads below; Ctrl-C above this line to stop before them ---
   pi5          # experimentation box
   zero         # video -> mediamtx
-  zeroDesktop  # SDR broadcast
+  zeroDesktop  # was the SDR box; the dongle moved to pve LXC 107 (sdr)
 )
 
 # --- remote payload (runs as root via `sudo bash`, so update needs no extra

@@ -40,6 +40,39 @@
     - common
     - omada
 
+# RTL-SDR dongle on pve -> LXC 107 -> rtl_433 -> MQTT. Build the LXC first
+# (scripts/tofu-prod.sh apply), then: ansible-playbook site.yml -K --tags sdr
+- name: SDR receiver (pve passthrough)
+  hosts: pve
+  tags: [sdr]
+  tasks:
+    - name: Pass the RTL-SDR dongle through to the sdr LXC
+      ansible.builtin.import_role:
+        name: proxmox
+        tasks_from: sdr
+
+- name: SDR receiver (rtl_433)
+  hosts: radios
+  tags: [sdr]
+  # Same bare Debian template as the omada LXC: no sudo, maybe no python3.
+  gather_facts: false
+  pre_tasks:
+    # The play above may have just restarted the container.
+    - name: Wait for the container to be reachable
+      ansible.builtin.wait_for_connection:
+        timeout: 90
+    - name: Bootstrap python3 and sudo
+      ansible.builtin.raw: >-
+        command -v python3 >/dev/null && command -v sudo >/dev/null ||
+        (apt-get update && apt-get install -y python3 sudo)
+      register: sdr_bootstrap
+      changed_when: "'Setting up' in sdr_bootstrap.stdout"
+    - name: Gather facts
+      ansible.builtin.setup:
+  roles:
+    - common
+    - rtl433
+
 - name: Ubuntu application host
   hosts: docker_hosts
   roles:

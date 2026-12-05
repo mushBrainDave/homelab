@@ -1,0 +1,41 @@
+---
+# rtl_433 -> MQTT on the sdr LXC (107). Needs the host-side passthrough from
+# proxmox/tasks/sdr.yml first, or rtl_433 finds no device and keeps restarting.
+- name: Set the timezone (rtl_433 stamps readings in local time)
+  ansible.builtin.file:
+    src: /usr/share/zoneinfo/{{ rtl433_timezone }}
+    dest: /etc/localtime
+    state: link
+    force: true
+  become: true
+  notify: Restart rtl433
+
+- name: Record the timezone name
+  ansible.builtin.copy:
+    dest: /etc/timezone
+    content: "{{ rtl433_timezone }}\n"
+    mode: "0644"
+  become: true
+
+- name: Install rtl_433
+  ansible.builtin.apt:
+    name: [rtl-433, usbutils]
+    state: present
+    update_cache: true
+  become: true
+
+- name: Deploy rtl_433 service
+  ansible.builtin.template:
+    src: rtl433.service.j2
+    dest: /etc/systemd/system/rtl433.service
+    mode: "0644"
+  become: true
+  notify: Restart rtl433
+
+- name: Enable + start rtl_433
+  ansible.builtin.systemd_service:
+    name: rtl433
+    enabled: true
+    state: started
+    daemon_reload: true
+  become: true

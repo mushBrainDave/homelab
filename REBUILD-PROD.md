@@ -6,7 +6,7 @@ Scope is **infrastructure + software config** — application **data** (OPNsense
 pocketbase `pb_data`, HAOS config, Frigate recordings) is restored separately from your backups.
 
 Guest map (live prod): **LXC 102 = mqtt (.49)**, **VM 100 = ubuntu**
-(Docker/Frigate), **VM 103 = HAOS (.133)**, **VM 105 = OPNsense router A**, **LXC 106 = omada (.4)**.
+(Docker/Frigate), **VM 103 = HAOS (.133)**, **VM 105 = OPNsense router A**, **LXC 106 = omada (.4)**, **LXC 107 = sdr (.5)**.
 Pi-hole (LXC 101, .50) is retired: DNS is Unbound on the routers at `192.168.0.1` ([CARP-PLAN.md](CARP-PLAN.md)).
 
 ## One-command bring-up (orchestrator)
@@ -103,4 +103,7 @@ line) are fine to apply.
   (step B7), so this is no longer a manual step beyond the mapping + a post-install reboot.
 - **Container TUN device** (`/dev/net/tun`) on mqtt — a raw LXC option bpg doesn't model;
   add manually if a container needs it (`pct set <id> -mp...`/`lxc.mount.entry`).
+- **RTL-SDR USB passthrough** to sdr (LXC 107) — raw `lxc.*` keys the API token can't write.
+  Not manual: `ansible-playbook site.yml -K --tags sdr` adds them on pve (plus the TV-driver
+  blacklist and udev rule) after `tofu apply` creates the LXC. Needs the dongle plugged into pve.
 - **HAOS** — scripted (`.qcow2.xz`), not declarative.

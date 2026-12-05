@@ -1,0 +1,21 @@
+# Managed by Ansible (roles/rtl433). Replaces zeroDesktop's rtl433-wh51.service.
+[Unit]
+Description=rtl_433 -> MQTT ({{ mqtt_broker_ip }}, {{ rtl433_topic_base }})
+Documentation=https://github.com/merbanan/rtl_433
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/bin/rtl_433 -f {{ rtl433_frequency }} -g {{ rtl433_gain }}{% for p in rtl433_protocols %} -R {{ p }}{% endfor %} -M time:iso -M level \
+  -F "mqtt://{{ mqtt_broker_ip }}:{{ mqtt_broker_port }},retain=1,events={{ rtl433_topic_base }}/events,devices={{ rtl433_topic_base }}/devices[/id]" \
+  -F log
+Restart=always
+RestartSec=10
+# rtl_433 can hang in libusb on SIGTERM; don't wait the default 90 s.
+TimeoutStopSec=10
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

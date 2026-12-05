@@ -17,6 +17,7 @@ all:
           ansible_user: mushbrainssh
           pve_wan_nic: enp131s0        # Intel I226-V -> Nokia
           ansible_ssh_private_key_file: ~/.ssh/pve_ed25519  # only key authorized for mushbrainssh
+          pve_sdr_vmid: 107            # LXC that gets the RTL-SDR dongle (proxmox/tasks/sdr.yml)
         pvemini:
           ansible_host: pvemini.lan    # mini PC, 192.168.0.3, runs router B (CARP backup)
           ansible_user: mushbrainssh
@@ -39,6 +40,12 @@ all:
       hosts:
         omada:
           ansible_host: 192.168.0.4    # LXC 106 / omada.lan (Unbound host override)
+          ansible_user: root           # fresh LXC: only root, with the desktop key from Terraform
+
+    radios:
+      hosts:
+        sdr:
+          ansible_host: 192.168.0.5    # LXC 107, rtl_433 on the pve RTL-SDR dongle
           ansible_user: root           # fresh LXC: only root, with the desktop key from Terraform
 
     # Home Assistant OS (VM 103 / 192.168.0.133) is an appliance — not managed

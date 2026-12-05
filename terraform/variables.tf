@@ -116,3 +116,9 @@ variable "omada_ip" {
   description = "Static CIDR for the Omada controller container (e.g. 192.168.0.4/24), \"dhcp\", or \"\" to not build it."
   default     = ""
 }
+
+variable "sdr_ip" {
+  type        = string
+  description = "Static CIDR for the SDR receiver container (e.g. 192.168.0.5/24), \"dhcp\", or \"\" to not build it."
+  default     = ""
+}
