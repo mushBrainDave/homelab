@@ -86,6 +86,37 @@ Consumers:
    `docker compose up -d` in each `stacks/*` dir (Ansible syncs them there).
 5. **Home Assistant** — restore latest HA Backup, or follow `homeassistant/README.md`.
 
+## Keeping it updated
+
+`ansible/update.yml` reports what's out of date and, separately, applies it.
+See the header of that file for details.
+
+```bash
+cd ansible
+ANSIBLE_BECOME_ASK_PASS=false ansible-playbook update.yml        # check: read-only, no sudo password
+ansible-playbook update.yml --tags apply -K                      # apply, one host at a time
+ansible-playbook update.yml --tags apply -K -e allow_reboot=true # ...and reboot where needed
+```
+
+Check covers apt packages and reboot-needed on every host. On ubuntu it also covers
+pocketbase, mediamtx and frigate (installed vs pin vs latest release) and whether
+running images are stale. Apply runs apt dist-upgrade and brings pocketbase/mediamtx
+to the pins in `group_vars/all.yml` (bump them first). It also pulls and recreates
+every running compose stack, keeping the old image as `<name>-rollback:<tag>`.
+Proxmox hosts never auto-reboot, because they carry the routers.
+
+Disk space on ubuntu:
+
+```bash
+ansible-playbook update.yml --tags cleanup -K        # old forms:<sha> builds, leftover *-rollback images,
+                                                     # build cache, apt cache, journal (check mode lists them first)
+ansible-playbook site.yml -K --limit ubuntu --tags runner   # runner _work onto the 32 GB data disk (one-time move)
+ssh -t pve "sudo qm disk resize 100 scsi0 +64G"             # grow the boot disk, then...
+ansible-playbook site.yml -K --limit ubuntu --tags disk     # ...grow partition/PV/LV/ext4 to fill it (online)
+```
+
+The journal is capped at `journald_max_use` (200M) on every host by `roles/common`.
+
 ## What is NOT in git (restore from backups)
 
 - Frigate recordings + `frigate.db`, HA recorder DB, PocketBase `pb_data/`.

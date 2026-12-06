@@ -30,6 +30,18 @@ all:
         ubuntu:
           ansible_host: ubuntu.lan     # VM 100 / 192.168.0.183
           nvidia_gpu: true             # RTX 5050 passthrough -> run the nvidia role
+          # Self-hosted GitHub runner (roles/actions_runner): _work on the 32 GB
+          # data disk (Terraform scsi2) instead of the root disk.
+          runner_dir: /home/mushbrain/actions-runner-org
+          runner_service: actions.runner.second-hand-productions.ubuntuserver.service
+          runner_work_disk_uuid: f39b6e65-8e72-4739-88c0-451ce318697d
+          runner_work_old_mount: /home/mushbrain/actions-runner/_work   # leftover runner
+          # Root LVM: grown to fill the boot disk after it's resized on pve
+          # (roles/common/tasks/grow_root.yml).
+          root_pv_disk: /dev/sda
+          root_pv_part: 3
+          root_vg: ubuntu-vg
+          root_lv: ubuntu-lv
 
     brokers:
       hosts:

@@ -1,40 +1,16 @@
 ---
-# Installs Docker CE on the ubuntu host and deploys the compose stacks that
-# live in this repo (docker/frigate, docker/forms).
-- name: Install prerequisites
-  ansible.builtin.apt:
-    name: [ca-certificates, curl, gnupg]
-    state: present
-    update_cache: true
-  become: true
-
-- name: Add Docker GPG key
-  ansible.builtin.get_url:
-    url: https://download.docker.com/linux/ubuntu/gpg
-    dest: /etc/apt/keyrings/docker.asc
-    mode: "0644"
-  become: true
-
-- name: Add Docker apt repo
-  ansible.builtin.deb822_repository:
-    name: docker
-    types: [deb]
-    uris: "https://download.docker.com/linux/ubuntu"
-    suites: ["{{ ansible_facts['distribution_release'] }}"]
-    components: [stable]
-    architectures: [amd64]
-    signed_by: /etc/apt/keyrings/docker.asc
-    state: present
-    enabled: true
-  become: true
-
-- name: Install Docker engine + compose plugin
+# Installs Docker on the ubuntu host from Ubuntu's own archive (docker.io,
+# docker-compose-v2, docker-buildx) and deploys the compose stacks that live in
+# this repo (docker/frigate, docker/forms). The host has always run Ubuntu's
+# packages; Docker's upstream docker-ce/containerd.io conflict with them, so
+# this role must not add download.docker.com. Updates arrive via apt
+# (update.yml --tags apply).
+- name: Install Docker engine, compose and buildx (Ubuntu packages)
   ansible.builtin.apt:
     name:
-      - docker-ce
-      - docker-ce-cli
-      - containerd.io
-      - docker-compose-plugin
+      - docker.io
+      - docker-compose-v2
+      - docker-buildx
     state: present
     update_cache: true
   become: true

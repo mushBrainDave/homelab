@@ -154,18 +154,21 @@ resource "proxmox_virtual_environment_vm" "ubuntu" {
   }
 
   # Boot disk from the cloud image (used on CREATE; ignored on import).
+  # 128 GB. Live started at 64 and is grown by hand (`qm disk resize 100 scsi0
+  # +64G`, then ansible --tags disk); ignore_changes = [disk] keeps tofu out of it.
   disk {
     datastore_id = var.datastore
     import_from  = proxmox_virtual_environment_download_file.ubuntu_cloud_img.id
     interface    = "scsi0"
-    size         = 64
+    size         = 128
     ssd          = true
     discard      = "on"
     cache        = "writeback"
     iothread     = true
   }
 
-  # 32 GB data disk (matches live scsi2). The physical 4TB passthrough (scsi1)
+  # 32 GB data disk (matches live scsi2): the GitHub runner's _work folder,
+  # mounted by ansible roles/actions_runner. The physical 4TB passthrough (scsi1)
   # is hardware-specific and attached manually on new hardware.
   disk {
     datastore_id = var.datastore

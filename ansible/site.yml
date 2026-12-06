@@ -86,3 +86,6 @@
     - mediamtx
     - pocketbase
     - nginx
+    - role: actions_runner
+      when: runner_work_disk_uuid | default('') | length > 0
+      tags: [runner]

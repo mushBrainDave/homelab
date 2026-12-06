@@ -1,7 +1,11 @@
 ---
 # Versions pinned for reproducible installs. Bump deliberately.
-mediamtx_version: "1.21.1"
-pocketbase_version: "0.39.10"
+mediamtx_version: "1.22.1"
+pocketbase_version: "0.40.6"
+
+# Disk housekeeping (update.yml cleanup; journald cap is applied by roles/common).
+docker_keep_builds: 2        # newest CI build tags (forms:<sha>) kept per repository
+journald_max_use: 200M       # SystemMaxUse for the persistent journal
 
 # Network facts (documentation + template use)
 mqtt_broker_ip: "192.168.0.49"

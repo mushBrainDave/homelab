@@ -1,0 +1,82 @@
+---
+# Put the runner's _work folder (checkouts, build output, tool caches) on its
+# own disk so CI builds can't fill the root filesystem.
+#
+# On ubuntu the 32 GB data disk (Terraform scsi2) was mounted at
+# ~/actions-runner/_work, a leftover runner that no longer exists, while the
+# live runner in ~/actions-runner-org kept its _work on /. When the disk is
+# not yet at the live runner's _work, this moves it there: stop the runner,
+# unmount the old location, copy the current _work onto the disk, empty the
+# old folder, mount the disk in its place, start the runner. Afterwards it's
+# a no-op.
+- name: Read what is mounted at the runner's _work
+  ansible.builtin.command: "findmnt -no UUID --mountpoint {{ runner_dir }}/_work"
+  register: runner_work_mount
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Move the work disk under the runner
+  when: (runner_work_mount.stdout | trim) != runner_work_disk_uuid
+  become: true
+  block:
+    - name: Stop the runner (a job in progress is cancelled)
+      ansible.builtin.systemd:
+        name: "{{ runner_service }}"
+        state: stopped
+
+    - name: Unmount the disk from its old location
+      ansible.posix.mount:
+        path: "{{ runner_work_old_mount }}"
+        state: absent   # unmounts and drops the fstab line
+      when: runner_work_old_mount | length > 0
+
+    - name: Mount the disk at a staging point
+      ansible.posix.mount:
+        path: /mnt/runner-work-staging
+        src: "UUID={{ runner_work_disk_uuid }}"
+        fstype: ext4
+        state: ephemeral   # no fstab entry
+
+    - name: Copy the current _work onto the disk
+      ansible.builtin.command: "cp -a {{ runner_dir }}/_work/. /mnt/runner-work-staging/"
+      args:
+        removes: "{{ runner_dir }}/_work"
+
+    - name: Unmount the staging point
+      ansible.posix.mount:
+        path: /mnt/runner-work-staging
+        state: unmounted
+
+    - name: Remove the staging dir
+      ansible.builtin.file:
+        path: /mnt/runner-work-staging
+        state: absent
+
+    # The copy is on the disk now; this is what frees the space on /.
+    - name: Empty the old _work folder on the root disk
+      ansible.builtin.command: "find {{ runner_dir }}/_work -mindepth 1 -delete"
+      args:
+        removes: "{{ runner_dir }}/_work"
+
+    - name: Mount the disk at the runner's _work (persistent)
+      ansible.posix.mount:
+        path: "{{ runner_dir }}/_work"
+        src: "UUID={{ runner_work_disk_uuid }}"
+        fstype: ext4
+        opts: defaults,nofail
+        passno: "2"
+        state: mounted
+
+    - name: Give the runner user the mounted folder
+      ansible.builtin.file:
+        path: "{{ runner_dir }}/_work"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0775"
+
+  always:
+    - name: Start the runner
+      ansible.builtin.systemd:
+        name: "{{ runner_service }}"
+        state: started

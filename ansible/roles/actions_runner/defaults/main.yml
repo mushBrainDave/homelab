@@ -1,0 +1,7 @@
+---
+# Self-hosted GitHub Actions runner (installed by hand with GitHub's config.sh;
+# this role does not register it). Set these per host in inventory.yml.
+runner_dir: ""                 # e.g. /home/mushbrain/actions-runner-org
+runner_service: ""             # systemd unit svc.sh installed
+runner_work_disk_uuid: ""      # filesystem UUID of a dedicated disk for _work
+runner_work_old_mount: ""      # where that disk used to be mounted, if anywhere

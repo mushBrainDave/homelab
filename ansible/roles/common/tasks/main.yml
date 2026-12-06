@@ -20,3 +20,28 @@
     validate: "visudo -cf %s"
     content: "{{ ansible_user }} ALL=(ALL) NOPASSWD: /usr/bin/apt update\n"
   become: true
+
+# Cap the persistent journal so logs can't slowly fill small root disks
+# (ubuntu's had grown to ~1 GB). update.yml --tags cleanup vacuums down to it.
+- name: Ensure journald drop-in dir
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+  become: true
+
+- name: Cap journal size
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/10-size.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/common).
+      [Journal]
+      SystemMaxUse={{ journald_max_use }}
+  become: true
+  notify: Restart journald
+
+- name: Grow the root filesystem to fill its disk
+  ansible.builtin.import_tasks: grow_root.yml
+  when: root_vg is defined
+  tags: [disk]

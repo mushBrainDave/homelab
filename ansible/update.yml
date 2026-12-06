@@ -1,0 +1,285 @@
+---
+# Fleet updates: report what is out of date, then (separately) apply it.
+# site.yml builds hosts; this playbook keeps them current.
+#
+# CHECK (default; read-only apart from refreshing the apt index):
+#   ANSIBLE_BECOME_ASK_PASS=false ansible-playbook update.yml
+#   Needs no sudo password: it uses `sudo apt update`, the one passwordless
+#   sudo command on every host (roles/common). Reports per host: upgradable
+#   apt packages, whether a reboot is needed, and on docker hosts the pinned
+#   binaries (installed / pinned / latest GitHub release) and whether a newer
+#   image exists for each running container.
+#
+# APPLY (one host at a time):
+#   ansible-playbook update.yml --tags apply -K
+#   ansible-playbook update.yml --tags apply -K --limit ubuntu
+#   ansible-playbook update.yml --tags apply -K -e allow_reboot=true
+#   - apt dist-upgrade (autoremove off)
+#   - docker hosts: mediamtx / pocketbase to the pins in group_vars/all.yml
+#     (bump the pin first; the check report shows the latest release), then
+#     pull + recreate every RUNNING compose stack, keeping the old image as
+#     <name>-rollback:<tag>, waiting for health checks, pruning dangling images
+#   - reboots only with -e allow_reboot=true, and never the Proxmox hosts
+#     (pve and pvemini carry the routers; reboot those by hand)
+#
+# CLEANUP (docker hosts; runs before apply when both tags are given):
+#   ansible-playbook update.yml --tags cleanup -K
+#   ansible-playbook update.yml --tags cleanup,apply -K
+#   - removes old CI build tags (forms:<sha>, keeping the newest
+#     docker_keep_builds) and leftover *-rollback images; never an image a
+#     container uses. The check report lists exactly what it would remove.
+#   - prunes dangling images and the build cache, apt-get clean, and vacuums
+#     the journal down to journald_max_use
+#
+# From WSL on /mnt/c the cfg is ignored (world-writable dir): prefix
+# ANSIBLE_CONFIG=$PWD/ansible.cfg.
+
+# ── CHECK ────────────────────────────────────────────────────────────────────
+- name: Check for updates
+  hosts: all
+  gather_facts: false
+  tags: [check]
+  vars:
+    # Software installed outside apt. `pin` is the group_vars pin, if any.
+    tracked_releases:
+      - name: pocketbase
+        repo: pocketbase/pocketbase
+        cmd: /opt/pocketbase/pocketbase --version
+        pin: "{{ pocketbase_version }}"
+      - name: mediamtx
+        repo: bluenviron/mediamtx
+        cmd: /usr/local/bin/mediamtx --version
+        pin: "{{ mediamtx_version }}"
+      - name: frigate
+        repo: blakeblackshear/frigate
+        cmd: curl -fsS --max-time 5 http://localhost:5000/api/version
+        pin: ""
+  tasks:
+    - name: Refresh the apt index (the passwordless sudo command)
+      ansible.builtin.command: sudo apt update
+      changed_when: false
+      check_mode: false
+
+    - name: List upgradable packages
+      ansible.builtin.command: apt list --upgradable
+      register: apt_upgradable
+      changed_when: false
+      check_mode: false
+
+    - name: Check whether a reboot is needed
+      ansible.builtin.script: files/reboot-needed.sh
+      register: reboot_check
+      changed_when: false
+      check_mode: false
+
+    - name: Check root filesystem space
+      ansible.builtin.command: df -h --output=avail,pcent /
+      register: root_df
+      changed_when: false
+      check_mode: false
+
+    - name: Docker host checks
+      when: inventory_hostname in groups['docker_hosts']
+      block:
+        - name: Read installed versions
+          ansible.builtin.command: "{{ item.cmd }}"
+          loop: "{{ tracked_releases }}"
+          loop_control:
+            label: "{{ item.name }}"
+          register: installed_versions
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Look up latest GitHub releases
+          ansible.builtin.uri:
+            url: "https://api.github.com/repos/{{ item.repo }}/releases/latest"
+            headers:
+              Accept: application/vnd.github+json
+            timeout: 15
+          loop: "{{ tracked_releases }}"
+          loop_control:
+            label: "{{ item.repo }}"
+          register: latest_releases
+          failed_when: false
+          check_mode: false
+
+        - name: Compare running images with their registries
+          ansible.builtin.script: files/check-images.sh
+          register: image_check
+          changed_when: false
+          check_mode: false
+
+        - name: List what cleanup would remove
+          ansible.builtin.script: "files/reclaim-images.sh {{ docker_keep_builds }} dry"
+          register: cleanup_preview
+          changed_when: false
+          check_mode: false
+
+        - name: Build release lines
+          ansible.builtin.set_fact:
+            release_lines: "{{ release_lines | default([]) + [line] }}"
+          vars:
+            installed: "{{ (item.1.stdout | default('') | trim).split() | last | default('?') | regex_replace('^v', '') | regex_replace('-.*$', '') }}"
+            latest: "{{ (item.2.json.tag_name | default('?')) | regex_replace('^v', '') }}"
+            pin: "{{ item.0.pin }}"
+            line: >-
+              {{ item.0.name }}: installed {{ installed }}{{ ', pin ' ~ pin if pin else '' }},
+              latest {{ latest }}{{ '  <- newer release' if latest not in ['?', installed] else '' }}{{
+              '  <- pin differs from installed' if pin and pin != installed else '' }}
+          loop: "{{ tracked_releases | zip(installed_versions.results, latest_releases.results) | list }}"
+          loop_control:
+            label: "{{ item.0.name }}"
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['apt: ' ~ (apt_lines | length) ~ ' upgradable'] + apt_lines
+             + ['reboot: ' ~ ((reboot_check.stdout | trim) or 'not needed')]
+             + ['disk /: ' ~ (root_df.stdout_lines | last | split | first) ~ ' free ('
+                ~ (root_df.stdout_lines | last | split | last) ~ ' used)']
+             + (release_lines | default([]))
+             + (image_check.stdout_lines | default([]) | map('regex_replace', '^', 'image: ') | list)
+             + (cleanup_preview.stdout_lines | default([]) | select('match', '^would')
+                | map('regex_replace', '^would remove', 'cleanup would remove') | list) }}
+      vars:
+        apt_lines: "{{ apt_upgradable.stdout_lines | reject('match', '^Listing') | map('regex_replace', '^([^/]+)/\\S+ (\\S+) \\S+ \\[upgradable from: (.*)\\]$', '  \\1 \\3 -> \\2') | list }}"
+
+# ── CLEANUP ──────────────────────────────────────────────────────────────────
+- name: Reclaim disk space
+  hosts: docker_hosts
+  tags: [cleanup, never]
+  tasks:
+    - name: Measure free space before
+      ansible.builtin.command: df -BM --output=avail /
+      register: df_before
+      changed_when: false
+
+    - name: Remove old CI builds and leftover rollback images
+      ansible.builtin.script: "files/reclaim-images.sh {{ docker_keep_builds }}"
+      register: reclaim
+      changed_when: reclaim.stdout is search('^removed', multiline=true)
+
+    - name: Prune dangling images
+      ansible.builtin.command: docker image prune -f
+      register: prune_images
+      changed_when: "'Total reclaimed space: 0B' not in prune_images.stdout"
+
+    - name: Prune the build cache
+      ansible.builtin.command: docker builder prune -f
+      register: prune_builder
+      changed_when: prune_builder.stdout is not search('Total:\s+0B')
+
+    - name: Clear the apt package cache
+      ansible.builtin.command: apt-get clean
+      become: true
+      changed_when: false
+
+    - name: Vacuum the journal to {{ journald_max_use }}
+      ansible.builtin.command: "journalctl --vacuum-size={{ journald_max_use }}"
+      become: true
+      register: vacuum
+      changed_when: vacuum.stderr is search('freed [1-9]')
+
+    - name: Measure free space after
+      ansible.builtin.command: df -BM --output=avail /
+      register: df_after
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ reclaim.stdout_lines | select('match', '^removed') | list
+             + ['freed ' ~ (((df_after.stdout_lines | last | trim | regex_replace('M', '') | int)
+                             - (df_before.stdout_lines | last | trim | regex_replace('M', '') | int)) / 1024) | round(1)
+                ~ ' GB on /, now ' ~ ((df_after.stdout_lines | last | trim | regex_replace('M', '') | int) / 1024) | round(1) ~ ' GB free'] }}
+
+# ── APPLY ────────────────────────────────────────────────────────────────────
+- name: Apply updates
+  hosts: all
+  serial: 1
+  # `never`: runs only with --tags apply, so a bare run stays read-only.
+  tags: [apply, never]
+  vars:
+    allow_reboot: false
+    docker_min_free_gb: 12   # the frigate tensorrt image alone is ~11 GB
+  tasks:
+    - name: Upgrade apt packages
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+        autoremove: false
+      become: true
+      register: apt_result
+
+    - name: Docker host updates
+      when: inventory_hostname in groups['docker_hosts']
+      block:
+        - name: Bring mediamtx to its pin
+          ansible.builtin.include_role:
+            name: mediamtx
+
+        - name: Bring pocketbase to its pin
+          ansible.builtin.include_role:
+            name: pocketbase
+
+        - name: Run pending service restarts before touching containers
+          ansible.builtin.meta: flush_handlers
+
+        - name: Find running compose stacks
+          ansible.builtin.command: !unsafe >-
+            docker ps --format '{{.Label "com.docker.compose.project.working_dir"}}'
+          register: running_stacks
+          changed_when: false
+
+        - name: Check free space for image pulls
+          ansible.builtin.command: df --output=avail -BG /var/lib/docker
+          register: docker_free
+          changed_when: false
+
+        - name: Stop if there is not room for a large pull
+          ansible.builtin.assert:
+            that: (docker_free.stdout_lines | last | regex_replace('G', '') | int) >= docker_min_free_gb
+            fail_msg: >-
+              Only {{ docker_free.stdout_lines | last | trim }} free under /var/lib/docker
+              (need {{ docker_min_free_gb }}G). Free space first, e.g. remove an old
+              *-rollback image or unused forms:<sha> images (docker image ls), then re-run.
+            quiet: true
+
+        - name: Pull and recreate each running stack
+          ansible.builtin.script: "files/update-stack.sh {{ item }}"
+          loop: "{{ running_stacks.stdout_lines | select | unique | list }}"
+          register: stack_results
+          # Inside a loop the registered name is the current item's result.
+          changed_when: (stack_results.stdout_lines | default(['']) | last) == 'changed'
+
+        - name: Prune dangling images
+          ansible.builtin.command: docker image prune -f
+          register: prune
+          changed_when: "'Total reclaimed space: 0B' not in prune.stdout"
+
+    - name: Check whether a reboot is needed
+      ansible.builtin.script: files/reboot-needed.sh
+      register: reboot_check
+      changed_when: false
+
+    - name: Reboot
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+        msg: "Rebooting for updates (ansible update.yml)"
+      become: true
+      when:
+        - reboot_check.stdout | trim | length > 0
+        - allow_reboot | bool
+        - inventory_hostname not in groups['proxmox']
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          - "apt: {{ 'upgraded' if apt_result.changed else 'nothing to upgrade' }}"
+          - "stacks: {{ (stack_results.results | default([])) | map(attribute='item') | zip((stack_results.results | default([])) | map(attribute='stdout_lines') | map('last')) | map('join', ' ') | list }}"
+          - >-
+            reboot: {{ 'not needed' if not (reboot_check.stdout | trim)
+                       else ('done (' ~ reboot_check.stdout | trim ~ ')') if (allow_reboot | bool and inventory_hostname not in groups['proxmox'])
+                       else 'NEEDED, not done: ' ~ (reboot_check.stdout | trim) ~
+                            (' (Proxmox host: reboot by hand)' if inventory_hostname in groups['proxmox'] else ' (re-run with -e allow_reboot=true)') }}

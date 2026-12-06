@@ -17,14 +17,59 @@
     state: present
   become: true
 
-- name: Download pocketbase
-  ansible.builtin.unarchive:
-    src: "https://github.com/pocketbase/pocketbase/releases/download/v{{ pocketbase_version }}/pocketbase_{{ pocketbase_version }}_linux_amd64.zip"
-    dest: /opt/pocketbase
-    remote_src: true
-    creates: /opt/pocketbase/pocketbase
+- name: Read installed pocketbase version
+  ansible.builtin.command: /opt/pocketbase/pocketbase --version
+  register: pocketbase_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false  # read-only; keep it running under --check
+
+# "pocketbase version 0.40.4" -> "0.40.4"; empty when not installed yet.
+- name: Work out whether pocketbase needs installing or upgrading
+  ansible.builtin.set_fact:
+    pocketbase_current: "{{ (pocketbase_installed.stdout | default('')).split() | last | default('') }}"
+
+# Upgrade the same way it has been done by hand: stop the service, tar up
+# pb_data, keep the old binary as pocketbase.<old>.bak, then unpack the new
+# release over it. pb_data itself is never touched; the new binary runs any
+# migrations on start.
+- name: Install or upgrade pocketbase to {{ pocketbase_version }}
+  when: pocketbase_current != pocketbase_version
   become: true
-  notify: Restart pocketbase
+  block:
+    - name: Stop pocketbase before upgrading
+      ansible.builtin.systemd:
+        name: pocketbase
+        state: stopped
+      when: pocketbase_current | length > 0
+
+    - name: Back up pb_data
+      community.general.archive:
+        path: /opt/pocketbase/pb_data
+        dest: "/opt/pocketbase/backup-pb_data-{{ now(fmt='%Y%m%d-%H%M%S') }}.tar.gz"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0640"
+      when: pocketbase_current | length > 0
+
+    - name: Keep the old binary
+      ansible.builtin.copy:
+        src: /opt/pocketbase/pocketbase
+        dest: "/opt/pocketbase/pocketbase.{{ pocketbase_current }}.bak"
+        remote_src: true
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0755"
+      when: pocketbase_current | length > 0
+
+    - name: Download and unpack pocketbase {{ pocketbase_version }}
+      ansible.builtin.unarchive:
+        src: "https://github.com/pocketbase/pocketbase/releases/download/v{{ pocketbase_version }}/pocketbase_{{ pocketbase_version }}_linux_amd64.zip"
+        dest: /opt/pocketbase
+        remote_src: true
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+      notify: Restart pocketbase
 
 - name: Deploy systemd unit
   ansible.builtin.copy:

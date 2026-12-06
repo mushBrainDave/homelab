@@ -1,0 +1,38 @@
+---
+# Grow an LVM root (partition -> PV -> LV -> ext4) to fill its disk. All online,
+# no reboot. A no-op until the virtual disk itself is made bigger, e.g. for
+# ubuntu (VM 100) on pve:
+#   sudo qm disk resize 100 scsi0 +64G
+# then: ansible-playbook site.yml -K --limit ubuntu --tags disk
+# Host vars: root_pv_disk, root_pv_part, root_vg, root_lv (see inventory.yml).
+- name: Grow the root partition (growpart)
+  ansible.builtin.command: "growpart {{ root_pv_disk }} {{ root_pv_part }}"
+  become: true
+  register: growpart
+  # rc 1 + NOCHANGE = already fills the disk.
+  changed_when: growpart.rc == 0
+  failed_when: growpart.rc != 0 and 'NOCHANGE' not in growpart.stdout
+
+- name: Grow the physical volume
+  community.general.lvg:
+    vg: "{{ root_vg }}"
+    pvs: "{{ root_pv_disk }}{{ root_pv_part }}"
+    pvresize: true
+  become: true
+
+- name: Count free extents in the volume group
+  ansible.builtin.command: "vgs --noheadings -o vg_free_count {{ root_vg }}"
+  become: true
+  register: root_vg_free
+  changed_when: false
+  check_mode: false
+
+# lvol with +100%FREE is not idempotent, so only call it when there is space.
+- name: Grow the root LV and its filesystem into all free space
+  community.general.lvol:
+    vg: "{{ root_vg }}"
+    lv: "{{ root_lv }}"
+    size: +100%FREE
+    resizefs: true
+  become: true
+  when: root_vg_free.stdout | trim | int > 0
