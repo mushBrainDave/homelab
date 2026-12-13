@@ -14,6 +14,7 @@ stop warning about self-signed certificates.
 | `https://ha.lab.swanson.network` | Home Assistant, `192.168.0.133` |
 | `https://frigate.lab.swanson.network` | Frigate, `192.168.0.183:5000` |
 | `https://apps.lab.swanson.network` | nginx on ubuntu (`/pb/ /forms/ /cla/ /cod/`) |
+| `https://pb.lab.swanson.network/_/` | PocketBase admin, `192.168.0.183:8090` |
 
 The list is `caddy_sites` in `ansible/roles/caddy/defaults/main.yml`.
 
@@ -90,15 +91,11 @@ Resolve-DnsName pve.lab.swanson.network
 - **OPNsense (`router-a`, `router-b`):** System → Settings → Administration →
   Alternate Hostnames: add the router's new name. Without it the router shows a
   "DNS rebind attack" page. Set it on each router.
-- **Home Assistant (`ha`):** add to `configuration.yaml`, then restart HA.
-  Without it HA answers 400.
-
-  ```yaml
-  http:
-    use_x_forwarded_for: true
-    trusted_proxies:
-      - 192.168.0.8
-  ```
+- **Home Assistant (`ha`):** Settings → System → Network, in the HTTP
+  settings: turn on the X-Forwarded-For option and add `192.168.0.8` as a
+  trusted proxy, then restart HA. Without it HA answers 400. This install has
+  migrated its HTTP settings to the UI, so an `http:` block in
+  `configuration.yaml` is ignored (HA raises a repair notice about it).
 
 - **Omada (`omada`):** untested behind a proxy. The role sends it `Host:
   <name>:8043` and strips `:8043` from its redirects. If login loops or

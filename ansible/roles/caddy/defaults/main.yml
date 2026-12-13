@@ -37,6 +37,9 @@ caddy_sites:
   # nginx on ubuntu, unchanged: /pb/ /forms/ /cla/ /cod/ /mqtt
   - name: apps
     upstream: http://192.168.0.183:80
+  # PocketBase directly; the admin UI is at /_/
+  - name: pb
+    upstream: http://192.168.0.183:8090
 
 # Public resolvers Caddy uses to check that the challenge record is visible.
 # The LAN resolver can't be used: the routers answer *.{{ caddy_domain }}
