@@ -60,5 +60,11 @@ all:
           ansible_host: 192.168.0.5    # LXC 107, rtl_433 on the pve RTL-SDR dongle
           ansible_user: root           # fresh LXC: only root, with the desktop key from Terraform
 
+    proxies:
+      hosts:
+        proxy:
+          ansible_host: 192.168.0.8    # LXC 108, Caddy: https://<name>.lab.swanson.network
+          ansible_user: root           # fresh LXC: only root, with the desktop key from Terraform
+
     # Home Assistant OS (VM 103 / 192.168.0.133) is an appliance — not managed
     # by Ansible. See homeassistant/README.md.

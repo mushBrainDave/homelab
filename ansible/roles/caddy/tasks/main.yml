@@ -1,0 +1,138 @@
+---
+# Caddy from the upstream apt repo, plus the Cloudflare DNS module that the
+# DNS-01 challenge needs (the packaged binary doesn't include it).
+- name: Resolve the Cloudflare token (env var, else SOPS)
+  ansible.builtin.set_fact:
+    caddy_token: "{{ caddy_cloudflare_token | trim }}"
+  no_log: true
+
+- name: Check the Cloudflare token is set
+  ansible.builtin.assert:
+    that: caddy_token | length > 0
+    fail_msg: >-
+      No Cloudflare token. Export CLOUDFLARE_DNS_API_TOKEN, or add
+      cloudflare.dns_api_token to secrets/secrets.sops.yaml.
+    quiet: true
+  no_log: true
+
+- name: Install prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, python3-debian]
+    state: present
+    update_cache: true
+  become: true
+
+- name: Add the Caddy apt repo
+  ansible.builtin.deb822_repository:
+    name: caddy
+    types: [deb]
+    uris: "https://dl.cloudsmith.io/public/caddy/stable/deb/debian"
+    suites: [any-version]
+    components: [main]
+    signed_by: "https://dl.cloudsmith.io/public/caddy/stable/gpg.key"
+    state: present
+    enabled: true
+  become: true
+
+- name: Install Caddy
+  ansible.builtin.apt:
+    name: caddy
+    state: present
+    update_cache: true
+  become: true
+
+- name: List Caddy modules
+  ansible.builtin.command: caddy list-modules
+  register: caddy_modules
+  changed_when: false
+
+# Swaps /usr/bin/caddy for a build from caddyserver.com that includes the module.
+- name: Add the Cloudflare DNS module
+  ansible.builtin.command: caddy add-package github.com/caddy-dns/cloudflare
+  when: "'dns.providers.cloudflare' not in caddy_modules.stdout"
+  become: true
+  notify: Restart caddy
+
+# An apt upgrade would put the stock binary back, without the module, and
+# Caddy would then refuse to start. Upgrade with `caddy upgrade` instead
+# (CERTS-SETUP.md).
+- name: Hold the caddy package
+  ansible.builtin.dpkg_selections:
+    name: caddy
+    selection: hold
+  become: true
+
+- name: Deploy the Cloudflare token
+  ansible.builtin.copy:
+    dest: /etc/caddy/cloudflare.env
+    owner: root
+    group: root
+    mode: "0600"
+    content: "CLOUDFLARE_API_TOKEN={{ caddy_token }}\n"
+  become: true
+  no_log: true
+  notify: Restart caddy
+
+- name: Ensure the service drop-in dir exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/caddy.service.d
+    state: directory
+    mode: "0755"
+  become: true
+
+- name: Load the token into the service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/caddy.service.d/cloudflare.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/caddy).
+      [Service]
+      EnvironmentFile=/etc/caddy/cloudflare.env
+  become: true
+  notify: Restart caddy
+
+- name: Deploy the Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /etc/caddy/Caddyfile
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: Reload caddy
+
+# A bad Caddyfile stops the play here, before the reload, so the running
+# proxy keeps its last good config.
+- name: Validate the Caddyfile
+  ansible.builtin.command: caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  environment:
+    CLOUDFLARE_API_TOKEN: "{{ caddy_token }}"
+  changed_when: false
+  no_log: true
+  become: true
+
+- name: Enable + start Caddy
+  ansible.builtin.systemd_service:
+    name: caddy
+    enabled: true
+    state: started
+    daemon_reload: true
+  become: true
+
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
+# curl checks the certificate against the system CA store, so this passes only
+# once a publicly trusted wildcard certificate is being served. --resolve
+# skips DNS: the routers' host override may not exist yet.
+- name: Wait for the trusted certificate (first issue takes a minute or two)
+  ansible.builtin.command: >-
+    curl -sS -o /dev/null
+    --resolve {{ caddy_sites[0].name }}.{{ caddy_domain }}:443:127.0.0.1
+    https://{{ caddy_sites[0].name }}.{{ caddy_domain }}/
+  register: caddy_cert
+  until: caddy_cert.rc == 0
+  retries: 18
+  delay: 10
+  changed_when: false
+  when: not caddy_acme_staging

@@ -3,7 +3,8 @@ server {
     listen [::]:80 default_server;
 
     server_name ubuntu.lan ubuntuserver.tailb99a87.ts.net 100.95.188.96
-                foodbowl.lan cla.lan cod.lan forms.lan _;
+                foodbowl.lan cla.lan cod.lan forms.lan
+                apps.lab.swanson.network _;
 
     root /var/www;
     index index.html;

@@ -27,7 +27,8 @@ Proxmox host  pve.lan  (Core Ultra 5 225 · 10c · 30 GiB · NVMe 815 GB thin po
 ├─ VM  103  haos     192.168.0.133   Home Assistant OS (appliance, e1000 NIC)
 ├─ VM  105  opnsense 192.168.0.252   Router A (CARP master), see CARP-PLAN.md
 ├─ LXC 106  omada    192.168.0.4     Omada controller
-└─ LXC 107  sdr      192.168.0.5     rtl_433 on the USB RTL-SDR → MQTT (WH51 soil sensor)
+├─ LXC 107  sdr      192.168.0.5     rtl_433 on the USB RTL-SDR → MQTT (WH51 soil sensor)
+└─ LXC 108  proxy    192.168.0.8     Caddy: trusted HTTPS at <name>.lab.swanson.network, see CERTS-SETUP.md
 
 Mini PC  pvemini.lan (192.168.0.3)
 └─ VM  105  opnsense 192.168.0.253   Router B (CARP backup, not in Terraform)
@@ -44,7 +45,7 @@ Cameras: Raspberry Pis (zero, pi5, …) publish RTSP → mediamtx → Frigate.
 |------|------|------|
 | `terraform/` | Proxmox guests (LXCs, ubuntu VM) | OpenTofu / Terraform + `bpg/proxmox` |
 | `scripts/haos-vm-create.sh` | HAOS VM (image-based, not TF) | bash on pve |
-| `ansible/` | OS + native services (mosquitto, mediamtx, nginx, pocketbase, omada, rtl433, host tweaks) | Ansible |
+| `ansible/` | OS + native services (mosquitto, mediamtx, nginx, pocketbase, omada, rtl433, caddy, host tweaks) | Ansible |
 | `docker/` | Container stacks (frigate, forms) | Docker Compose |
 | `homeassistant/` | HA config + rebuild notes | (appliance) |
 | `esphome/` | ESPHome device configs (garage door: DIY ratgdo, Security+ 2.0) | ESPHome |

@@ -122,3 +122,9 @@ variable "sdr_ip" {
   description = "Static CIDR for the SDR receiver container (e.g. 192.168.0.5/24), \"dhcp\", or \"\" to not build it."
   default     = ""
 }
+
+variable "proxy_ip" {
+  type        = string
+  description = "Static CIDR for the Caddy reverse proxy container (e.g. 192.168.0.8/24), \"dhcp\", or \"\" to not build it."
+  default     = ""
+}

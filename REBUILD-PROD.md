@@ -6,7 +6,7 @@ Scope is **infrastructure + software config** — application **data** (OPNsense
 pocketbase `pb_data`, HAOS config, Frigate recordings) is restored separately from your backups.
 
 Guest map (live prod): **LXC 102 = mqtt (.49)**, **VM 100 = ubuntu**
-(Docker/Frigate), **VM 103 = HAOS (.133)**, **VM 105 = OPNsense router A**, **LXC 106 = omada (.4)**, **LXC 107 = sdr (.5)**.
+(Docker/Frigate), **VM 103 = HAOS (.133)**, **VM 105 = OPNsense router A**, **LXC 106 = omada (.4)**, **LXC 107 = sdr (.5)**, **LXC 108 = proxy (.8, `CERTS-SETUP.md`)**.
 Pi-hole (LXC 101, .50) is retired: DNS is Unbound on the routers at `192.168.0.1` ([CARP-PLAN.md](CARP-PLAN.md)).
 
 ## One-command bring-up (orchestrator)

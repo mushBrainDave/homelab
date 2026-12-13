@@ -15,7 +15,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 resource "proxmox_virtual_environment_download_file" "debian13_lxc" {
-  count = var.sdr_ip == "" ? 0 : 1
+  # Also the template for the proxy container (proxy.tf).
+  count = var.sdr_ip == "" && var.proxy_ip == "" ? 0 : 1
 
   content_type       = "vztmpl"
   datastore_id       = "local"

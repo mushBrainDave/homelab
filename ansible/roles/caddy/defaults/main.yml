@@ -1,0 +1,57 @@
+---
+# Caddy reverse proxy (LXC 108 / 192.168.0.8). One Let's Encrypt wildcard
+# certificate for *.{{ caddy_domain }}, issued by DNS-01 through Cloudflare,
+# fronting the LAN dashboards. Runbook: CERTS-SETUP.md.
+caddy_domain: lab.swanson.network
+
+# Each entry becomes https://<name>.{{ caddy_domain }} -> upstream.
+#   upstream         http(s)://host:port. An https upstream is NOT verified:
+#                    they all present self-signed certificates.
+#   host_header      (optional) Host header sent upstream. Default: the
+#                    requested name.
+#   location_strip   (optional) text removed from upstream redirects
+#                    (Location header).
+caddy_sites:
+  - name: pve
+    upstream: https://192.168.0.84:8006
+  - name: pvemini
+    upstream: https://192.168.0.3:8006
+  # The routers also need the new name under System > Settings >
+  # Administration > Alternate Hostnames, or they answer with a
+  # "DNS rebind attack" page.
+  - name: router-a
+    upstream: https://192.168.0.252
+  - name: router-b
+    upstream: https://192.168.0.253
+  # Omada redirects to <Host>:8043; send it that port and strip it again on
+  # the way back. Untested behind a proxy: see CERTS-SETUP.md.
+  - name: omada
+    upstream: https://192.168.0.4:8043
+    host_header: "{host}:8043"
+    location_strip: ":8043"
+  # Home Assistant answers 400 until 192.168.0.8 is in http.trusted_proxies.
+  - name: ha
+    upstream: http://192.168.0.133:80
+  - name: frigate
+    upstream: http://192.168.0.183:5000
+  # nginx on ubuntu, unchanged: /pb/ /forms/ /cla/ /cod/ /mqtt
+  - name: apps
+    upstream: http://192.168.0.183:80
+
+# Public resolvers Caddy uses to check that the challenge record is visible.
+# The LAN resolver can't be used: the routers answer *.{{ caddy_domain }}
+# themselves (the wildcard host override).
+caddy_acme_resolvers: ["1.1.1.1", "1.0.0.1"]
+
+# true = Let's Encrypt's staging CA (untrusted certificates, generous rate
+# limits). Use it while debugging issuance; production allows only 5 failed
+# validations an hour.
+caddy_acme_staging: false
+
+# Cloudflare API token with Zone > DNS > Edit on swanson.network. Taken from
+# $CLOUDFLARE_DNS_API_TOKEN if set, else from SOPS (cloudflare.dns_api_token).
+caddy_cloudflare_token: >-
+  {{ lookup('ansible.builtin.env', 'CLOUDFLARE_DNS_API_TOKEN')
+     or lookup('ansible.builtin.pipe',
+               'sops -d --extract ' ~ ('["cloudflare"]["dns_api_token"]' | quote)
+               ~ ' ' ~ ((playbook_dir ~ '/../secrets/secrets.sops.yaml') | quote)) }}

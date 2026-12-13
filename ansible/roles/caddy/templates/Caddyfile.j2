@@ -1,0 +1,43 @@
+# Managed by Ansible (roles/caddy). Sites come from caddy_sites.
+{% if caddy_acme_staging %}
+{
+	acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
+}
+
+{% endif %}
+# One wildcard certificate for every name, so the individual hostnames never
+# appear in the public certificate transparency logs.
+*.{{ caddy_domain }} {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+		resolvers {{ caddy_acme_resolvers | join(' ') }}
+	}
+
+{% for site in caddy_sites %}
+	@{{ site.name }} host {{ site.name }}.{{ caddy_domain }}
+	handle @{{ site.name }} {
+{% set https_upstream = site.upstream.startswith('https://') %}
+{% if https_upstream or site.host_header is defined or site.location_strip is defined %}
+		reverse_proxy {{ site.upstream }} {
+{% if site.host_header is defined %}
+			header_up Host {{ site.host_header }}
+{% endif %}
+{% if site.location_strip is defined %}
+			header_down Location "{{ site.location_strip }}" ""
+{% endif %}
+{% if https_upstream %}
+			transport http {
+				tls_insecure_skip_verify
+			}
+{% endif %}
+		}
+{% else %}
+		reverse_proxy {{ site.upstream }}
+{% endif %}
+	}
+
+{% endfor %}
+	handle {
+		respond "No such site on this proxy." 404
+	}
+}

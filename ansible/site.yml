@@ -73,6 +73,26 @@
     - common
     - rtl433
 
+# Trusted HTTPS for the LAN dashboards (CERTS-SETUP.md). Build the LXC first
+# (scripts/tofu-prod.sh apply), then: ansible-playbook site.yml -K --limit proxies
+- name: Reverse proxy (Caddy)
+  hosts: proxies
+  tags: [proxy]
+  # Same bare Debian template as the sdr LXC: no sudo, maybe no python3.
+  gather_facts: false
+  pre_tasks:
+    - name: Bootstrap python3 and sudo
+      ansible.builtin.raw: >-
+        command -v python3 >/dev/null && command -v sudo >/dev/null ||
+        (apt-get update && apt-get install -y python3 sudo)
+      register: proxy_bootstrap
+      changed_when: "'Setting up' in proxy_bootstrap.stdout"
+    - name: Gather facts
+      ansible.builtin.setup:
+  roles:
+    - common
+    - caddy
+
 - name: Ubuntu application host
   hosts: docker_hosts
   roles:
