@@ -22,6 +22,16 @@ pve_dns_servers:
   - 192.168.0.1
 pve_dns_search: lan
 
+# Host firewall (tasks/firewall.yml). Networks allowed to reach the host's SSH,
+# web UI (8006), SPICE proxy (3128) and ping. Everything else inbound to the
+# host is dropped. The Caddy proxy (192.168.0.8) and the desktop are in here.
+pve_fw_management_cidrs:
+  - 192.168.0.0/24
+# Staging copies, the previous live files and the rollback script live here.
+pve_fw_state_dir: /var/lib/pve-firewall-ansible
+# How long a new rule set has to prove itself before the previous one comes back.
+pve_fw_rollback_seconds: 240
+
 # Turn off NIC hardware offloads on nic0. This works around the Core Ultra
 # onboard NIC corrupting SSH traffic on pve; other boxes don't need it.
 pve_nic0_offload_fix: true

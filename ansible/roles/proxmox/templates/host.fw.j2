@@ -1,0 +1,9 @@
+# Managed by Ansible (roles/proxmox/tasks/firewall.yml). Edits made here or in
+# the Proxmox GUI are overwritten on the next run.
+[OPTIONS]
+
+enable: 1
+# Don't drop packets connection tracking calls INVALID. With the firewall on,
+# everything the guests bridge passes through the host's tables too, and that
+# includes all the traffic of the OPNsense router VM.
+nf_conntrack_allow_invalid: 1

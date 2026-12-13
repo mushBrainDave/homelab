@@ -1,0 +1,17 @@
+#!/bin/sh
+# Managed by Ansible (roles/proxmox/tasks/firewall.yml). Puts back the firewall
+# files that were live before the last install. A systemd timer runs this a few
+# minutes after an install unless Ansible cancels it, which it does only after
+# a new SSH and web UI connection from the controller both worked.
+# By hand: sh {{ pve_fw_state_dir }}/rollback.sh
+prev={{ pve_fw_state_dir }}/previous
+for pair in cluster.fw:/etc/pve/firewall/cluster.fw host.fw:/etc/pve/local/host.fw; do
+    name=${pair%%:*}
+    live=${pair#*:}
+    if [ -f "$prev/$name" ]; then
+        cat "$prev/$name" > "$live"
+    else
+        rm -f "$live"
+    fi
+done
+logger -t pve-fw-rollback "restored the previous Proxmox firewall files"

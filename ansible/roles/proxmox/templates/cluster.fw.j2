@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/proxmox/tasks/firewall.yml). Edits made here or in
+# the Proxmox GUI are overwritten on the next run.
+[OPTIONS]
+
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[IPSET management] # who may reach this host's SSH and web UI
+
+{% for cidr in pve_fw_management_cidrs %}
+{{ cidr }}
+{% endfor %}
+
+[RULES]
+
+IN SSH(ACCEPT) -source +dc/management -log nolog # ssh
+IN ACCEPT -source +dc/management -p tcp -dport 8006 -log nolog # web UI and API
+IN ACCEPT -source +dc/management -p tcp -dport 3128 -log nolog # SPICE proxy
+IN Ping(ACCEPT) -source +dc/management -log nolog # ping

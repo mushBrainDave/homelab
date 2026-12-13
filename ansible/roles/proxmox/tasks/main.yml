@@ -86,5 +86,9 @@
   ansible.builtin.import_tasks: harden.yml
   tags: [harden]
 
+- name: Host firewall (LAN-only SSH and web UI, with automatic rollback)
+  ansible.builtin.import_tasks: firewall.yml
+  tags: [firewall]
+
 - name: Backup SSD (vzdump target)
   ansible.builtin.import_tasks: backup.yml

@@ -1,0 +1,135 @@
+---
+# Proxmox host firewall (from the 2026-12-13 audit).
+# Run alone: ansible-playbook site.yml -K --limit pvemini --tags firewall
+#
+# What it protects: the host itself. Only pve_fw_management_cidrs reach SSH
+# (22), the web UI (8006), the SPICE proxy (3128) and ping; everything else
+# inbound to the host is dropped. Guests are NOT filtered: a guest is filtered
+# only when its NIC has firewall=1 and its own <vmid>.fw has enable: 1.
+#
+# pve and pvemini are separate nodes (no cluster), so each has its own /etc/pve
+# and gets its own copy of both files.
+#
+# Lockout safety: the files are rendered to pve_fw_state_dir first. If they
+# differ from the live ones, a timer is armed that restores the previous files
+# after pve_fw_rollback_seconds, the new files are installed, and the timer is
+# cancelled only once the controller has opened a NEW connection to 22 and
+# 8006. (The Ansible SSH session itself proves nothing: established
+# connections survive any rule change.) If you are ever locked out anyway:
+# on the console, `pve-firewall stop`.
+
+- name: State directory for the firewall files
+  ansible.builtin.file:
+    path: "{{ pve_fw_state_dir }}/previous"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Render the firewall files (staging copies)
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ pve_fw_state_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  loop:
+    - cluster.fw
+    - host.fw
+
+- name: Install the rollback script
+  ansible.builtin.template:
+    src: pve-fw-rollback.sh.j2
+    dest: "{{ pve_fw_state_dir }}/rollback.sh"
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+# The old per-guest files on pve (100.fw, 102.fw) pull in a security group
+# called "firewall" that cluster.fw no longer defines. Both guests have their
+# firewall off, so dropping the line changes nothing that is enforced.
+- name: Drop references to the retired "firewall" security group
+  ansible.builtin.shell:
+    cmd: |
+      for f in /etc/pve/firewall/[0-9]*.fw; do
+        [ -f "$f" ] || continue
+        grep -qx 'GROUP firewall' "$f" || continue
+        rest=$(grep -vx 'GROUP firewall' "$f")
+        printf '%s\n' "$rest" > "$f"
+        echo "changed $f"
+      done
+  become: true
+  register: pve_fw_group_cleanup
+  changed_when: "'changed' in pve_fw_group_cleanup.stdout"
+
+- name: Compare the staging copies with the live files
+  ansible.builtin.shell:
+    cmd: >-
+      cmp -s {{ pve_fw_state_dir }}/cluster.fw /etc/pve/firewall/cluster.fw &&
+      cmp -s {{ pve_fw_state_dir }}/host.fw /etc/pve/local/host.fw
+  become: true
+  register: pve_fw_in_sync
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install the firewall files, with automatic rollback
+  when: pve_fw_in_sync.rc != 0
+  block:
+    - name: Keep the live files for the rollback and arm the timer
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          prev={{ pve_fw_state_dir }}/previous
+          rm -f "$prev/cluster.fw" "$prev/host.fw"
+          [ -f /etc/pve/firewall/cluster.fw ] && cat /etc/pve/firewall/cluster.fw > "$prev/cluster.fw"
+          [ -f /etc/pve/local/host.fw ] && cat /etc/pve/local/host.fw > "$prev/host.fw"
+          systemctl stop pve-fw-rollback.timer pve-fw-rollback.service 2>/dev/null || true
+          systemctl reset-failed pve-fw-rollback.service 2>/dev/null || true
+          systemd-run --quiet --unit=pve-fw-rollback \
+            --on-active={{ pve_fw_rollback_seconds }} \
+            /bin/sh {{ pve_fw_state_dir }}/rollback.sh
+      become: true
+
+    # /etc/pve is the pmxcfs FUSE mount: no chmod/chown, so write with a
+    # redirect instead of the copy module. pve-firewall notices the change by
+    # itself within about 10 seconds.
+    - name: Install cluster.fw and host.fw
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          cat {{ pve_fw_state_dir }}/cluster.fw > /etc/pve/firewall/cluster.fw
+          cat {{ pve_fw_state_dir }}/host.fw > /etc/pve/local/host.fw
+      become: true
+
+    - name: Wait until pve-firewall has loaded the new host rules
+      ansible.builtin.shell:
+        # "enabled/running (pending changes)" until the new rules are active.
+        cmd: >-
+          pve-firewall status | grep -qx 'Status: enabled/running' &&
+          iptables -S PVEFW-HOST-IN | grep -q -- '--dport 8006'
+      become: true
+      register: pve_fw_loaded
+      until: pve_fw_loaded.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    - name: A new connection from the controller still reaches SSH and the web UI
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: "{{ item }}"
+        timeout: 20
+      delegate_to: localhost
+      become: false
+      loop:
+        - 22
+        - 8006
+
+    - name: Cancel the rollback
+      ansible.builtin.command:
+        cmd: systemctl stop pve-fw-rollback.timer
+      become: true
