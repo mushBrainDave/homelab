@@ -82,5 +82,9 @@
     backup: true
   become: true
 
+- name: Host hardening (SSH keys only, no IPv6 on the WAN bridge)
+  ansible.builtin.import_tasks: harden.yml
+  tags: [harden]
+
 - name: Backup SSD (vzdump target)
   ansible.builtin.import_tasks: backup.yml

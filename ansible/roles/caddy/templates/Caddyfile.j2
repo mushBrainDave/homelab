@@ -1,10 +1,17 @@
 # Managed by Ansible (roles/caddy). Sites come from caddy_sites.
-{% if caddy_acme_staging %}
 {
+{% if caddy_acme_staging %}
 	acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
+{% endif %}
+	# No HTTP/3: the OPNsense web UI answers "400 Bad Request" to every request
+	# a browser sends over it (seen 2026-12-13), and browsers switch to HTTP/3
+	# after the first page load, so the login page loads once and then breaks.
+	servers {
+		protocols h1 h2
+	}
 }
 
-{% endif %}
+
 # One wildcard certificate for every name, so the individual hostnames never
 # appear in the public certificate transparency logs.
 *.{{ caddy_domain }} {
