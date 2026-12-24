@@ -47,6 +47,12 @@ switch:
     entity_category: config
 
 sensor:
+  # Temperature of the ESP32 chip itself, not the room.
+  - platform: internal_temperature
+    name: "Chip Temperature"
+    update_interval: 60s
+    entity_category: diagnostic
+
   - platform: wifi_signal
     name: "WiFi Signal"
     update_interval: 120s
