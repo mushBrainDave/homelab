@@ -1,9 +1,8 @@
 # Furnace recorder
 
 Firmware for a Seeed XIAO ESP32S3 Sense that records video and sound of the
-furnace, so detection thresholds can be based on real cycles. It only records;
-it does not detect anything yet, and it must never control the furnace or stand
-in for a CO alarm.
+furnace, and works out from the sound what the furnace is doing. It is a monitor
+only: it must never control the furnace or stand in for a CO alarm.
 
 ## What it does
 
@@ -25,6 +24,39 @@ The board announces itself over MQTT (`192.168.0.49`), so it appears as
 every 10 seconds), a recording switch, the loudest sound level of the last 10
 seconds, and card, chip and Wi-Fi health. The broker has no login, so anything
 on the LAN can see that still and use the switch. Sound is never sent.
+
+## Furnace detection
+
+`detector.h` follows the loudness between 120 and 500 Hz. The camera is not used.
+
+| Stage | How it is recognised |
+|---|---|
+| Inducer running | 10 dB above the quiet room for 4 s |
+| Burners on | 5 dB above the inducer |
+| Cooling down | A 4 dB drop from the burner roar, even with the blower on |
+| No flame | Inducer ran 60 s and the burners never lit |
+
+**Ignition problem** turns on after a failed ignition, a flame that lasts under
+90 s, or a flame that goes out while heat is still wanted. It clears once the
+burners have run for 2 minutes.
+
+Knowing whether heat is still wanted needs the thermostat. The Home Assistant
+automation "Furnace: send thermostat state to recorder" publishes `called`,
+`idle` or `unknown`, retained, to `furnace_cam/heat_call`. When it is unknown, a
+flame lost after more than 90 s counts as a normal shutoff. A second automation,
+"Furnace: notify phone about ignition problem", sends the alert. Both live only
+in Home Assistant, not in this repo.
+
+Thresholds come from a single real cycle (2026-12-24), and the failures were only
+simulated. **Moving the board while the furnace runs can raise a false alarm**, so
+fix it in place; the levels are relative, so any spot will do.
+
+To try changes on recordings (Linux or WSL):
+
+```bash
+g++ -O2 -o replay test/replay.cpp
+ffmpeg -v error -i seg000024.avi -f s16le - | ./replay called
+```
 
 ## Privacy
 

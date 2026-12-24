@@ -36,7 +36,7 @@ async function status(){
     $('rec').textContent=on?'Stop recording':'Start recording';$('rec').disabled=false;
     if(first){for(const k of['auto','flip','mirror'])$(k).checked=!!s[k];
       for(const k of['exposure','gain']){$(k).value=s[k];$(k+'V').textContent=s[k]}lock();first=false}
-    const rows={Clock:s.time,'Sound level':s.rms,'Card free':(s.free_mb/1024).toFixed(1)+' GB','Finished files':s.segments,
+    const rows={Clock:s.time,Furnace:s.stage,'Last event':s.event,'Sound level':s.rms,'Card free':(s.free_mb/1024).toFixed(1)+' GB','Finished files':s.segments,
       'Missing frames':s.frames_missing,'Lost 0.2 s blocks':s.blocks_dropped,'Card errors':s.sd_errors,
       'Wi-Fi signal':s.rssi+' dBm','Chip temperature':s.chip_c+' °C'};
     $('stats').replaceChildren(...Object.entries(rows).map(([k,v])=>{const r=document.createElement('tr');

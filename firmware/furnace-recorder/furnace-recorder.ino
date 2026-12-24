@@ -1,7 +1,7 @@
 // Furnace recorder for the Seeed XIAO ESP32S3 Sense (camera + PDM mic + microSD).
 //
-// Records continuously to 5-minute AVI files (MJPEG + 16 kHz PCM) so that real
-// furnace cycles can be studied before any detection thresholds are chosen.
+// Records continuously to 5-minute AVI files (MJPEG + 16 kHz PCM), and works out
+// from the sound what the furnace is doing (see detector.h).
 // The microphone is the master clock: every 200 ms of audio is stored with one
 // video frame, so sound and picture cannot drift apart.
 //
@@ -21,6 +21,7 @@
 #include <esp_camera.h>
 #include <sys/time.h>
 #include <math.h>
+#include "detector.h"
 #include "page.h"
 #include "secrets.h"
 
@@ -72,6 +73,8 @@ static bool camOk = false, micOk = false;
 static volatile bool wantRecording = true, wantPreview = false, sdOk = false, fileOpen = false;
 static volatile uint32_t blocksMade = 0, framesSeen = 0, framesMissing = 0, blocksDropped = 0;
 static volatile uint32_t segmentsDone = 0, queueHigh = 0, sdErrors = 0, lastBlockMs = 0, lastFrameMs = 0;
+static FurnaceDetector detector;  // only the audio task changes it
+static volatile uint8_t heatCall = FurnaceDetector::HEAT_UNKNOWN;
 static volatile float lastRms = 0, loudestRms = 0;
 static volatile uint64_t freeBytes = 0;
 static char currentName[48] = "";
@@ -200,6 +203,7 @@ static void audioTask(void *) {
     }
     lastRms = sqrt(squares / BLOCK_SAMPLES);
     if (lastRms > loudestRms) loudestRms = lastRms;
+    detector.addBlock(samples, BLOCK_SAMPLES, (FurnaceDetector::Heat)heatCall);
     blocksMade++;
     lastBlockMs = millis();
 
@@ -495,20 +499,23 @@ static void handleStatus() {
     strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tm);
   }
   sensor_t *s = camOk ? esp_camera_sensor_get() : nullptr;
-  char out[900];
+  char out[1100];
   snprintf(out, sizeof out,
            "{\"recording\":%s,\"wanted\":%s,\"file\":\"%s\",\"time\":\"%s\",\"uptime_s\":%lu,"
            "\"camera\":%s,\"sensor\":\"0x%x\",\"mic\":%s,\"sd\":%s,\"free_mb\":%lu,\"segments\":%lu,"
            "\"blocks\":%lu,\"frames\":%lu,\"frames_missing\":%lu,\"blocks_dropped\":%lu,\"queue_high\":%lu,"
            "\"sd_errors\":%lu,\"rms\":%.1f,\"rssi\":%d,\"chip_c\":%.0f,\"heap\":%lu,\"psram\":%lu,"
-           "\"auto\":%d,\"exposure\":%d,\"gain\":%d,\"flip\":%d,\"mirror\":%d}",
+           "\"auto\":%d,\"exposure\":%d,\"gain\":%d,\"flip\":%d,\"mirror\":%d,"
+           "\"stage\":\"%s\",\"problem\":%s,\"event\":\"%s\",\"level_db\":%.1f,\"quiet_db\":%.1f,\"heat_call\":%d}",
            fileOpen ? "true" : "false", wantRecording ? "true" : "false", fileOpen ? currentName : "", when,
            millis() / 1000, camOk ? "true" : "false", s ? s->id.PID : 0, micOk ? "true" : "false",
            sdOk ? "true" : "false", (unsigned long)(freeBytes / 1048576), (unsigned long)segmentsDone,
            (unsigned long)blocksMade, (unsigned long)framesSeen, (unsigned long)framesMissing,
            (unsigned long)blocksDropped, (unsigned long)queueHigh, (unsigned long)sdErrors, (float)lastRms,
            WiFi.RSSI(), temperatureRead(), (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getFreePsram(),
-           cam.autoExp, cam.exposure, cam.gain, cam.flip, cam.mirror);
+           cam.autoExp, cam.exposure, cam.gain, cam.flip, cam.mirror, FurnaceDetector::stageName(detector.stage),
+           detector.problem ? "true" : "false", detector.lastEvent, detector.level,
+           isnan(detector.floorDb) ? 0.0f : detector.floorDb, heatCall);
   server.send(200, "application/json", out);
 }
 
@@ -616,6 +623,18 @@ static const char DISCOVERY[] = R"JSON({
 "view":{"p":"camera","name":"View","uniq_id":"furnace_cam_view","t":"furnace_cam/image"},
 "recording":{"p":"switch","name":"Recording","uniq_id":"furnace_cam_recording","cmd_t":"furnace_cam/record",
 "val_tpl":"{{value_json.recording}}","ic":"mdi:record-rec"},
+"stage":{"p":"sensor","name":"Furnace stage","uniq_id":"furnace_cam_stage","val_tpl":"{{value_json.stage}}",
+"dev_cla":"enum","ops":["Off","Inducer running","Burners on","Cooling down","No flame","Other noise"],"ic":"mdi:hvac"},
+"problem":{"p":"binary_sensor","name":"Ignition problem","uniq_id":"furnace_cam_problem","dev_cla":"problem",
+"val_tpl":"{{value_json.problem}}"},
+"event":{"p":"sensor","name":"Last furnace event","uniq_id":"furnace_cam_event","val_tpl":"{{value_json.event}}",
+"ic":"mdi:message-text-clock"},
+"burn":{"p":"sensor","name":"Last burn","uniq_id":"furnace_cam_burn","val_tpl":"{{value_json.burn_min}}",
+"dev_cla":"duration","unit_of_meas":"min"},
+"failed":{"p":"sensor","name":"Failed ignitions","uniq_id":"furnace_cam_failed","val_tpl":"{{value_json.failed}}",
+"stat_cla":"total_increasing","ic":"mdi:fire-off"},
+"losses":{"p":"sensor","name":"Flame losses","uniq_id":"furnace_cam_losses","val_tpl":"{{value_json.losses}}",
+"stat_cla":"total_increasing","ic":"mdi:fire-alert"},
 "sound":{"p":"sensor","name":"Sound level","uniq_id":"furnace_cam_sound","val_tpl":"{{value_json.sound}}",
 "stat_cla":"measurement","ic":"mdi:volume-high"},
 "card":{"p":"binary_sensor","name":"SD card","uniq_id":"furnace_cam_card","dev_cla":"problem",
@@ -631,19 +650,29 @@ static const char DISCOVERY[] = R"JSON({
 }})JSON";
 
 static void publishState() {
-  char out[240];
+  char out[640];
   snprintf(out, sizeof out,
            "{\"recording\":\"%s\",\"sound\":%.0f,\"card_problem\":\"%s\",\"free_gb\":%.1f,\"lost\":%lu,"
-           "\"chip_c\":%.0f,\"rssi\":%d}",
+           "\"chip_c\":%.0f,\"rssi\":%d,\"stage\":\"%s\",\"problem\":\"%s\",\"event\":\"%s\","
+           "\"burn_min\":%.1f,\"failed\":%lu,\"losses\":%lu}",
            wantRecording ? "ON" : "OFF", (float)loudestRms, sdOk ? "OFF" : "ON", freeBytes / 1e9,
-           (unsigned long)blocksDropped, temperatureRead(), WiFi.RSSI());
+           (unsigned long)blocksDropped, temperatureRead(), WiFi.RSSI(), FurnaceDetector::stageName(detector.stage),
+           detector.problem ? "ON" : "OFF", detector.lastEvent, detector.lastBurnSeconds / 60,
+           (unsigned long)detector.failedIgnitions, (unsigned long)detector.flameLosses);
   loudestRms = 0;
   mqtt.publish("furnace_cam/state", out, true);
 }
 
-static void onMqtt(char *, uint8_t *payload, unsigned int len) {
-  if (len == 2 && !memcmp(payload, "ON", 2)) wantRecording = true;
-  else if (len == 3 && !memcmp(payload, "OFF", 3)) wantRecording = false;
+static void onMqtt(char *topic, uint8_t *payload, unsigned int len) {
+  auto is = [&](const char *text) { return len == strlen(text) && !memcmp(payload, text, len); };
+  if (!strcmp(topic, "furnace_cam/heat_call")) {
+    heatCall = is("called") ? FurnaceDetector::HEAT_CALLED
+               : is("idle") ? FurnaceDetector::HEAT_IDLE
+                            : FurnaceDetector::HEAT_UNKNOWN;
+    return;
+  }
+  if (is("ON")) wantRecording = true;
+  else if (is("OFF")) wantRecording = false;
   publishState();
 }
 
@@ -651,15 +680,22 @@ static void handleMqtt() {
   static uint32_t lastTry = 0, lastSend = 0;
   if (!WiFi.isConnected()) return;
   if (!mqtt.connected()) {
+    heatCall = FurnaceDetector::HEAT_UNKNOWN;
     if (lastTry && millis() - lastTry < 15000) return;
     lastTry = millis();
     if (!mqtt.connect("furnace-cam", nullptr, nullptr, "furnace_cam/online", 0, true, "offline")) return;
     mqtt.publish("homeassistant/device/furnace_cam/config", DISCOVERY, true);
     mqtt.publish("furnace_cam/online", "online", true);
     mqtt.subscribe("furnace_cam/record");
+    mqtt.subscribe("furnace_cam/heat_call");  // Home Assistant sends "called" or "idle"
     lastSend = millis() - MQTT_INTERVAL_MS;
   }
   mqtt.loop();
+  static uint32_t seenChanges = 0;
+  if (detector.changes != seenChanges) {
+    seenChanges = detector.changes;
+    publishState();
+  }
   if (millis() - lastSend < MQTT_INTERVAL_MS) return;
   lastSend = millis();
   publishState();
@@ -736,7 +772,7 @@ void setup() {
   }
 
   mqtt.setServer(MQTT_HOST, 1883);
-  mqtt.setBufferSize(3072);  // the discovery message is about 2 KB
+  mqtt.setBufferSize(4096);  // the discovery message is about 3 KB
   mqtt.setSocketTimeout(3);
   mqtt.setCallback(onMqtt);
 
