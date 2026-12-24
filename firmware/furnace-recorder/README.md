@@ -1,7 +1,7 @@
 # Furnace recorder
 
 Firmware for a Seeed XIAO ESP32S3 Sense that records video and sound of the
-furnace, and works out from the sound what the furnace is doing. It is a monitor
+furnace, and works out from them what the furnace is doing. It is a monitor
 only: it must never control the furnace or stand in for a CO alarm.
 
 ## What it does
@@ -27,7 +27,8 @@ on the LAN can see that still and use the switch. Sound is never sent.
 
 ## Furnace detection
 
-`detector.h` follows the loudness between 120 and 500 Hz. The camera is not used.
+`detector.h` follows the loudness between 120 and 500 Hz. The camera is used only
+for the ignitor's glow, described below.
 
 | Stage | How it is recognised |
 |---|---|
@@ -51,12 +52,33 @@ Thresholds come from a single real cycle (2026-12-24), and the failures were onl
 simulated. **Moving the board while the furnace runs can raise a false alarm**, so
 fix it in place; the levels are relative, so any spot will do.
 
+### Ignitor glow
+
+While the inducer runs, `glow.h` checks one picture a second for orange pixels
+that were not there when the inducer started. Three pictures in a row turn on
+**Ignitor glow** in Home Assistant until the burners light. The glow never raises
+a problem by itself; it makes a failed ignition more specific:
+
+- **ignitor glowed but no flame:** points towards the gas supply, valve or burners.
+- **no flame and no ignitor glow seen:** points towards the ignitor or its power,
+  or the camera has moved.
+
+The camera sees the glow only as thin streaks around the burner plate, so a small
+shift can hide it. If a normal cycle shows no glow, check the aim. The numbers
+come from one ignition (2026-12-24, exposure 300, gain 2). A warm light switched
+on between the inducer and the burners can look like a glow.
+
+### Testing changes
+
 To try changes on recordings (Linux or WSL):
 
 ```bash
 g++ -O2 -o replay test/replay.cpp
 ffmpeg -v error -i seg000024.avi -f s16le - | ./replay called
 ```
+
+`test/glow_replay.cpp` does the same with the pictures, and can simulate a failed
+ignition; its first lines explain how to run it.
 
 ## Privacy
 

@@ -1,7 +1,8 @@
 // Furnace recorder for the Seeed XIAO ESP32S3 Sense (camera + PDM mic + microSD).
 //
 // Records continuously to 5-minute AVI files (MJPEG + 16 kHz PCM), and works out
-// from the sound what the furnace is doing (see detector.h).
+// from the sound what the furnace is doing (see detector.h) and from the picture
+// whether the ignitor glows (see glow.h).
 // The microphone is the master clock: every 200 ms of audio is stored with one
 // video frame, so sound and picture cannot drift apart.
 //
@@ -19,9 +20,11 @@
 #include <WiFi.h>
 #include <WiFiMulti.h>
 #include <esp_camera.h>
+#include <img_converters.h>
 #include <sys/time.h>
 #include <math.h>
 #include "detector.h"
+#include "glow.h"
 #include "page.h"
 #include "secrets.h"
 
@@ -64,17 +67,20 @@ static WiFiMulti wifiMulti;
 static Preferences prefs;
 static I2SClass mic;
 static QueueHandle_t blockQueue;
-static SemaphoreHandle_t frameLock, previewReady;
+static SemaphoreHandle_t frameLock, previewReady, glowReady;
 static TaskHandle_t camTaskHandle;
-static Jpeg pendingFrame = {nullptr, 0}, previewFrame = {nullptr, 0};
+static Jpeg pendingFrame = {nullptr, 0}, previewFrame = {nullptr, 0}, glowFrame = {nullptr, 0};
 static CamSettings cam;
 static bool camOk = false, micOk = false;
 
-static volatile bool wantRecording = true, wantPreview = false, sdOk = false, fileOpen = false;
+static volatile bool wantRecording = true, wantPreview = false, wantGlow = false, sdOk = false, fileOpen = false;
 static volatile uint32_t blocksMade = 0, framesSeen = 0, framesMissing = 0, blocksDropped = 0;
 static volatile uint32_t segmentsDone = 0, queueHigh = 0, sdErrors = 0, lastBlockMs = 0, lastFrameMs = 0;
 static FurnaceDetector detector;  // only the audio task changes it
 static volatile uint8_t heatCall = FurnaceDetector::HEAT_UNKNOWN;
+static GlowFinder glow;            // only the glow task changes it
+static volatile uint8_t glowSeen = FurnaceDetector::GLOW_UNKNOWN;
+static volatile uint32_t glowMs = 0;  // time taken to check one picture
 static volatile float lastRms = 0, loudestRms = 0;
 static volatile uint64_t freeBytes = 0;
 static char currentName[48] = "";
@@ -159,8 +165,9 @@ static void camTask(void *) {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) continue;
     Jpeg j = copyFrame(fb);
-    Jpeg p = {nullptr, 0};
+    Jpeg p = {nullptr, 0}, g = {nullptr, 0};
     if (wantPreview) p = copyFrame(fb);
+    if (wantGlow) g = copyFrame(fb);
     esp_camera_fb_return(fb);
     framesSeen++;
     lastFrameMs = millis();
@@ -173,7 +180,51 @@ static void camTask(void *) {
       wantPreview = false;
       xSemaphoreGive(previewReady);
     }
+    if (g.data) {
+      free(glowFrame.data);
+      glowFrame = g;
+      wantGlow = false;
+      xSemaphoreGive(glowReady);
+    }
     xSemaphoreGive(frameLock);
+  }
+}
+
+// Looks for the ignitor's glow once a second while the inducer runs. The rest of
+// the time it only measures every 10 s, so the web page shows it is working.
+static void glowTask(void *) {
+  uint8_t *pixels = (uint8_t *)ps_malloc(WIDTH * HEIGHT * 3);
+  if (!pixels) vTaskDelete(nullptr);
+  uint32_t lastCheck = 0;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(200));
+    bool igniting = detector.stage == FurnaceDetector::INDUCER || detector.stage == FurnaceDetector::NO_FLAME;
+    if (!igniting) {
+      glow.reset();
+      glowSeen = FurnaceDetector::GLOW_UNKNOWN;
+    }
+    if (millis() - lastCheck < (igniting ? 1000 : 10000)) continue;
+    lastCheck = millis();
+    xSemaphoreTake(glowReady, 0);
+    wantGlow = true;
+    bool ok = xSemaphoreTake(glowReady, pdMS_TO_TICKS(2000)) == pdTRUE;
+    xSemaphoreTake(frameLock, portMAX_DELAY);
+    Jpeg j = glowFrame;
+    glowFrame = {nullptr, 0};
+    xSemaphoreGive(frameLock);
+    uint32_t start = millis();
+    ok = ok && j.data && fmt2rgb888(j.data, j.len, PIXFORMAT_JPEG, pixels);
+    free(j.data);
+    if (!ok) {
+      glow.reset();
+      glowSeen = FurnaceDetector::GLOW_UNKNOWN;
+      continue;
+    }
+    glow.measure(pixels, WIDTH * HEIGHT);
+    glowMs = millis() - start;
+    if (!igniting) continue;
+    glow.judge();
+    if (glow.ready) glowSeen = glow.glowing ? FurnaceDetector::GLOW_YES : FurnaceDetector::GLOW_NO;
   }
 }
 
@@ -203,7 +254,8 @@ static void audioTask(void *) {
     }
     lastRms = sqrt(squares / BLOCK_SAMPLES);
     if (lastRms > loudestRms) loudestRms = lastRms;
-    detector.addBlock(samples, BLOCK_SAMPLES, (FurnaceDetector::Heat)heatCall);
+    detector.addBlock(samples, BLOCK_SAMPLES, (FurnaceDetector::Heat)heatCall,
+                      (FurnaceDetector::Glow)glowSeen);
     blocksMade++;
     lastBlockMs = millis();
 
@@ -499,14 +551,15 @@ static void handleStatus() {
     strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tm);
   }
   sensor_t *s = camOk ? esp_camera_sensor_get() : nullptr;
-  char out[1100];
+  char out[1300];
   snprintf(out, sizeof out,
            "{\"recording\":%s,\"wanted\":%s,\"file\":\"%s\",\"time\":\"%s\",\"uptime_s\":%lu,"
            "\"camera\":%s,\"sensor\":\"0x%x\",\"mic\":%s,\"sd\":%s,\"free_mb\":%lu,\"segments\":%lu,"
            "\"blocks\":%lu,\"frames\":%lu,\"frames_missing\":%lu,\"blocks_dropped\":%lu,\"queue_high\":%lu,"
            "\"sd_errors\":%lu,\"rms\":%.1f,\"rssi\":%d,\"chip_c\":%.0f,\"heap\":%lu,\"psram\":%lu,"
            "\"auto\":%d,\"exposure\":%d,\"gain\":%d,\"flip\":%d,\"mirror\":%d,"
-           "\"stage\":\"%s\",\"problem\":%s,\"event\":\"%s\",\"level_db\":%.1f,\"quiet_db\":%.1f,\"heat_call\":%d}",
+           "\"stage\":\"%s\",\"problem\":%s,\"event\":\"%s\",\"level_db\":%.1f,\"quiet_db\":%.1f,\"heat_call\":%d,"
+           "\"glowing\":%s,\"orange\":%lu,\"mean_rgb\":[%.1f,%.1f,%.1f],\"glow_ms\":%lu}",
            fileOpen ? "true" : "false", wantRecording ? "true" : "false", fileOpen ? currentName : "", when,
            millis() / 1000, camOk ? "true" : "false", s ? s->id.PID : 0, micOk ? "true" : "false",
            sdOk ? "true" : "false", (unsigned long)(freeBytes / 1048576), (unsigned long)segmentsDone,
@@ -515,7 +568,9 @@ static void handleStatus() {
            WiFi.RSSI(), temperatureRead(), (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getFreePsram(),
            cam.autoExp, cam.exposure, cam.gain, cam.flip, cam.mirror, FurnaceDetector::stageName(detector.stage),
            detector.problem ? "true" : "false", detector.lastEvent, detector.level,
-           isnan(detector.floorDb) ? 0.0f : detector.floorDb, heatCall);
+           isnan(detector.floorDb) ? 0.0f : detector.floorDb, heatCall,
+           detector.glowing ? "true" : "false", (unsigned long)glow.orange, glow.meanR, glow.meanG, glow.meanB,
+           (unsigned long)glowMs);
   server.send(200, "application/json", out);
 }
 
@@ -625,6 +680,8 @@ static const char DISCOVERY[] = R"JSON({
 "val_tpl":"{{value_json.recording}}","ic":"mdi:record-rec"},
 "stage":{"p":"sensor","name":"Furnace stage","uniq_id":"furnace_cam_stage","val_tpl":"{{value_json.stage}}",
 "dev_cla":"enum","ops":["Off","Inducer running","Burners on","Cooling down","No flame","Other noise"],"ic":"mdi:hvac"},
+"glow":{"p":"binary_sensor","name":"Ignitor glow","uniq_id":"furnace_cam_glow","val_tpl":"{{value_json.glow}}",
+"ic":"mdi:fire-circle"},
 "problem":{"p":"binary_sensor","name":"Ignition problem","uniq_id":"furnace_cam_problem","dev_cla":"problem",
 "val_tpl":"{{value_json.problem}}"},
 "event":{"p":"sensor","name":"Last furnace event","uniq_id":"furnace_cam_event","val_tpl":"{{value_json.event}}",
@@ -650,15 +707,16 @@ static const char DISCOVERY[] = R"JSON({
 }})JSON";
 
 static void publishState() {
-  char out[640];
+  char out[700];
   snprintf(out, sizeof out,
            "{\"recording\":\"%s\",\"sound\":%.0f,\"card_problem\":\"%s\",\"free_gb\":%.1f,\"lost\":%lu,"
            "\"chip_c\":%.0f,\"rssi\":%d,\"stage\":\"%s\",\"problem\":\"%s\",\"event\":\"%s\","
-           "\"burn_min\":%.1f,\"failed\":%lu,\"losses\":%lu}",
+           "\"burn_min\":%.1f,\"failed\":%lu,\"losses\":%lu,\"glow\":\"%s\"}",
            wantRecording ? "ON" : "OFF", (float)loudestRms, sdOk ? "OFF" : "ON", freeBytes / 1e9,
            (unsigned long)blocksDropped, temperatureRead(), WiFi.RSSI(), FurnaceDetector::stageName(detector.stage),
            detector.problem ? "ON" : "OFF", detector.lastEvent, detector.lastBurnSeconds / 60,
-           (unsigned long)detector.failedIgnitions, (unsigned long)detector.flameLosses);
+           (unsigned long)detector.failedIgnitions, (unsigned long)detector.flameLosses,
+           detector.glowing ? "ON" : "OFF");
   loudestRms = 0;
   mqtt.publish("furnace_cam/state", out, true);
 }
@@ -730,6 +788,7 @@ void setup() {
   blockQueue = xQueueCreate(QUEUE_BLOCKS, sizeof(Block));
   frameLock = xSemaphoreCreateMutex();
   previewReady = xSemaphoreCreateBinary();
+  glowReady = xSemaphoreCreateBinary();
 
   SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
   camOk = startCamera();
@@ -778,6 +837,7 @@ void setup() {
 
   lastBlockMs = lastFrameMs = millis();
   xTaskCreatePinnedToCore(camTask, "cam", 4096, nullptr, 5, &camTaskHandle, 0);
+  if (camOk) xTaskCreatePinnedToCore(glowTask, "glow", 8192, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(writerTask, "writer", 8192, nullptr, 3, nullptr, 1);
   if (micOk) xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 10, nullptr, 1);
 }
