@@ -7,6 +7,9 @@
 // level well above the quiet room, the burners add a roar on top, and when they
 // go out the level drops even though the blower keeps running. Levels depend on
 // where the board sits, so everything is relative and nothing is absolute.
+//
+// The ignitor's glow comes from the camera (see glow.h). It only makes the
+// messages more specific; it never raises or clears a problem by itself.
 #pragma once
 
 #include <algorithm>
@@ -17,9 +20,11 @@ class FurnaceDetector {
  public:
   enum Stage : uint8_t { IDLE, INDUCER, BURNERS, COOLDOWN, NO_FLAME, OTHER_NOISE };
   enum Heat : uint8_t { HEAT_UNKNOWN, HEAT_IDLE, HEAT_CALLED };  // from the thermostat
+  enum Glow : uint8_t { GLOW_UNKNOWN, GLOW_NO, GLOW_YES };       // from the camera
 
   Stage stage = IDLE;
   bool problem = false;       // stays on until the burners run properly again
+  bool glowing = false;       // the ignitor, before the burners light
   const char *lastEvent = "None yet";
   uint32_t failedIgnitions = 0, flameLosses = 0, goodCycles = 0;
   float lastBurnSeconds = 0;
@@ -32,7 +37,7 @@ class FurnaceDetector {
     return names[s];
   }
 
-  void addBlock(const int16_t *x, uint32_t n, Heat heat) {
+  void addBlock(const int16_t *x, uint32_t n, Heat heat, Glow glow = GLOW_UNKNOWN) {
     level = measure(x, n);
     now++;
     history[now % KEEP] = level;
@@ -43,12 +48,20 @@ class FurnaceDetector {
     bool quiet = quantile(0, 10, 0.8f) < floorDb + 8;
     float t = seconds(stageStart);
 
+    bool igniting = stage == INDUCER || stage == NO_FLAME;
+    if (glowing != (igniting && glow == GLOW_YES)) {
+      glowing = !glowing;
+      changes++;
+    }
+    if (igniting) bestGlow = std::max(bestGlow, glow);
+
     switch (stage) {
       case IDLE:
         if (settled < floorDb + 6) floorDb += 0.001f;  // follow slow change, 0.3 dB a minute
         // Voices have gaps, a motor does not: nearly all of 4 s must be loud.
         if (quantile(0, 20, 0.05f) > floorDb + 10) {
           enter(INDUCER, 20);
+          bestGlow = GLOW_UNKNOWN;
           base = NAN;
         }
         break;
@@ -73,7 +86,9 @@ class FurnaceDetector {
           failedIgnitions++;
           problem = true;
           enter(NO_FLAME);
-          event("Failed ignition: inducer ran 60 s with no flame");
+          event(bestGlow == GLOW_YES  ? "Failed ignition: ignitor glowed but no flame"
+                : bestGlow == GLOW_NO ? "Failed ignition: no flame and no ignitor glow seen"
+                                      : "Failed ignition: inducer ran 60 s with no flame");
         } else if (stage == INDUCER && t > 120) {
           enter(OTHER_NOISE);  // the thermostat says it is not the furnace
         }
@@ -132,6 +147,7 @@ class FurnaceDetector {
   uint32_t now = 0, stageStart = 0;
   float base = NAN, burnRef = NAN, coolLevel = NAN;
   bool judged = true;
+  Glow bestGlow = GLOW_UNKNOWN;  // the most seen during this ignition
 
   float seconds(uint32_t since) const { return (now - since) * 0.2f; }
 
