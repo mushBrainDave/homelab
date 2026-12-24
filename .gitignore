@@ -32,3 +32,7 @@ ansible/inventory_local.yml
 Thumbs.db
 .idea/
 .vscode/
+
+# ---- Arduino firmware ----
+firmware/*/secrets.h
+firmware/*/build/

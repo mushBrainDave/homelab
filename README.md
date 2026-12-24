@@ -49,6 +49,7 @@ Cameras: Raspberry Pis (zero, pi5, …) publish RTSP → mediamtx → Frigate.
 | `docker/` | Container stacks (frigate, forms) | Docker Compose |
 | `homeassistant/` | HA config + rebuild notes | (appliance) |
 | `esphome/` | ESPHome device configs (garage door: DIY ratgdo, Security+ 2.0) | ESPHome |
+| `firmware/` | Custom ESP32 firmware (furnace video/audio recorder) | Arduino CLI |
 | `secrets/` | SOPS-encrypted secrets | SOPS + age |
 
 ## Prerequisites
