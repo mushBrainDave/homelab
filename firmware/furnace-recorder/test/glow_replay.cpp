@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
     if (k % 5 == 0) {
       more = more && fread(pic.data(), 1, pic.size(), p) == pic.size();
       if (is("dark") || !more) std::fill(pic.begin(), pic.end(), 0);
-      g.measure(pic.data(), PIXELS);
+      g.measure(pic.data());
       if (igniting) g.judge();
     }
     D::Glow glow = !igniting || is("blind") || !g.ready ? D::GLOW_UNKNOWN : g.glowing ? D::GLOW_YES : D::GLOW_NO;

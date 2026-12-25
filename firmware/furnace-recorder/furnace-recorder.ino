@@ -220,7 +220,7 @@ static void glowTask(void *) {
       glowSeen = FurnaceDetector::GLOW_UNKNOWN;
       continue;
     }
-    glow.measure(pixels, WIDTH * HEIGHT);
+    glow.measure(pixels);
     glowMs = millis() - start;
     if (!igniting) continue;
     glow.judge();

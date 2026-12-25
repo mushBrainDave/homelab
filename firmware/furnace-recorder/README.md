@@ -55,7 +55,8 @@ fix it in place; the levels are relative, so any spot will do.
 ### Ignitor glow
 
 While the inducer runs, `glow.h` checks one picture a second for orange pixels
-that were not there when the inducer started. Three pictures in a row turn on
+that were not there when the inducer started. It uses the 40x40 area with the
+most, because noise is spread out and the glow is not. Three pictures in a row turn on
 **Ignitor glow** in Home Assistant until the burners light. The glow never raises
 a problem by itself; it makes a failed ignition more specific:
 
@@ -64,8 +65,8 @@ a problem by itself; it makes a failed ignition more specific:
   or the camera has moved.
 
 The camera sees the glow only as thin streaks around the burner plate, so a small
-shift can hide it. If a normal cycle shows no glow, check the aim. The numbers
-come from one ignition (2026-12-24, exposure 300, gain 2). A warm light switched
+shift can dim or hide it. If a normal cycle shows no glow, check the aim. The
+numbers come from two ignitions (2026-12-24, exposure 300, gain 2). A warm light switched
 on between the inducer and the burners can look like a glow.
 
 ### Testing changes
